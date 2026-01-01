@@ -1,0 +1,188 @@
+openapi: 3.0.0
+info:
+  title: Paprika Messenger API
+  description: API for Paprika Messenger (Telegram Clone Prototype)
+  version: 1.0.0
+servers:
+  - url: http://localhost:8080
+    description: Local Development Server
+
+paths:
+  /register:
+    post:
+      summary: Register a new user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+                public_key:
+                  type: string
+      responses:
+        '200':
+          description: Registration successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+
+  /login:
+    post:
+      summary: Login user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+
+  /users/search:
+    get:
+      summary: Search for users by username
+      parameters:
+        - in: query
+          name: q
+          schema:
+            type: string
+          required: true
+          description: Username query (partial match)
+      responses:
+        '200':
+          description: List of found users
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/UserPublic'
+
+  /stories:
+    get:
+      summary: Get active stories
+      responses:
+        '200':
+          description: List of active stories
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Story'
+    post:
+      summary: Post a new story
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                media_url:
+                  type: string
+                caption:
+                  type: string
+      responses:
+        '200':
+          description: Story created
+
+  /chats:
+    post:
+      summary: Create a Group or Channel
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateChatRequest'
+      responses:
+        '200':
+          description: Chat created
+    get:
+      summary: Get list of chats
+      responses:
+        '200':
+          description: List of chats
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Chat'
+
+components:
+  schemas:
+    UserPublic:
+      type: object
+      properties:
+        id:
+          type: integer
+        username:
+          type: string
+        bio:
+          type: string
+        avatar:
+          type: string
+        public_key:
+          type: string
+    
+    Story:
+      type: object
+      properties:
+        id:
+          type: integer
+        user_id:
+          type: integer
+        media_url:
+          type: string
+        caption:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+
+    Chat:
+      type: object
+      properties:
+        id:
+          type: integer
+        type:
+          type: integer
+          description: 1=Group, 2=Channel
+        title:
+          type: string
+        description:
+          type: string
+
+    CreateChatRequest:
+      type: object
+      properties:
+        type:
+          type: integer
+        title:
+          type: string
+        description:
+          type: string

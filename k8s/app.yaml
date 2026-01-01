@@ -1,0 +1,47 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: paprika-config
+data:
+  DB_HOST: "postgres"
+  DB_PORT: "5432"
+  DB_USER: "paprika_user"
+  DB_PASSWORD: "paprika_password"
+  DB_NAME: "paprika_db"
+  PORT: "8080"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: paprika-backend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: paprika-backend
+  template:
+    metadata:
+      labels:
+        app: paprika-backend
+    spec:
+      containers:
+      - name: backend
+        image: paprika-backend:latest # Placeholder image name
+        imagePullPolicy: Never # For local testing
+        envFrom:
+        - configMapRef:
+            name: paprika-config
+        ports:
+        - containerPort: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: paprika-backend
+spec:
+  selector:
+    app: paprika-backend
+  ports:
+  - port: 80
+    targetPort: 8080
+  type: LoadBalancer
