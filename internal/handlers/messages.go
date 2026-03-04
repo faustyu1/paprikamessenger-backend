@@ -4,8 +4,10 @@ import (
 	"net/http"
 	"strconv"
 	
+	"paprika-backend/internal/constants"
 	"paprika-backend/internal/database"
 	"paprika-backend/internal/models"
+	"paprika-backend/internal/realtime"
 	
 	"github.com/labstack/echo/v4"
 	"time"
@@ -27,13 +29,13 @@ func SendMessage(c echo.Context) error {
 	var chatID uint64
 	var parseErr error
 	
-	if chatIDParam == "paprika_system" {
-		chatID = 1 // Assume System Chat is ID 1
+	if chatIDParam == constants.SystemChatAlias {
+		chatID = constants.SystemChatID // System Chat ID
 		// Ensure it exists (lazy creation for prototype)
 		var sysChat models.Chat
-		if err := database.DB.First(&sysChat, 1).Error; err != nil {
+		if err := database.DB.First(&sysChat, constants.SystemChatID).Error; err != nil {
 			sysChat = models.Chat{
-				ID: 1, 
+				ID: constants.SystemChatID, 
 				Type: models.ChatTypeChannel, 
 				Title: "Paprika System", 
 				Description: "Official updates",
@@ -60,15 +62,18 @@ func SendMessage(c echo.Context) error {
 	}
 
 	message := models.Message{
-		ChatID:   uint(chatID),
-		SenderID: userID,
-		Content:  req.Content,
-		Type:     req.Type,
-		Status:   "sent",
+		ChatID:    uint(chatID),
+		SenderID:  userID,
+		Content:   req.Content,
+		Type:      req.Type,
+		Status:    "sent",
+		CreatedAt: time.Now().Unix(),
+		UpdatedAt: time.Now().Unix(),
 	}
 
+
 	if result := database.DB.Create(&message); result.Error != nil {
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": result.Error.Error()})
+		return logAndReturnError(c, http.StatusInternalServerError, "Failed to create message", result.Error, "Failed to send message")
 	}
 	
 	// Update Chat's last message info
@@ -79,13 +84,18 @@ func SendMessage(c echo.Context) error {
 		"updated_at":           time.Now().Unix(),
 	})
 
-	// Trigger WebSocket Broadcast? (TODO)
+	// Broadcast message via WebSocket to all chat members
+	go realtime.GlobalManager.BroadcastToChat(uint(chatID), message)
+
+	// Send push notifications to all chat members (except sender)
+	go sendMessageNotifications(uint(chatID), userID, message.ID, req.Content, chat.Title)
 
 	return c.JSON(http.StatusOK, message)
+
 }
 
 func GetChatMessages(c echo.Context) error {
-	_, err := getUserID(c)
+	userID, err := getUserID(c)
 	if err != nil {
 		return c.JSON(http.StatusUnauthorized, map[string]string{"error": err.Error()})
 	}
@@ -103,15 +113,19 @@ func GetChatMessages(c echo.Context) error {
 	}
 
 	// Pagination params
-	limit := 50
+	limit := constants.DefaultMessagesLimit
 	offset := 0
 	
 	var messages []models.Message
 	
-	// Check permissions? (Skip for prototype: assumes if you know ID you can read)
+	// Check if user is a member of the chat
+	var member models.ChatMember
+	if err := database.DB.Where("chat_id = ? AND user_id = ?", chatID, userID).First(&member).Error; err != nil {
+		return c.JSON(http.StatusForbidden, map[string]string{"error": "You are not a member of this chat"})
+	}
 	
 	if result := database.DB.Where("chat_id = ?", chatID).Order("created_at desc").Limit(limit).Offset(offset).Find(&messages); result.Error != nil {
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": result.Error.Error()})
+		return logAndReturnError(c, http.StatusInternalServerError, "Failed to get messages", result.Error, "Failed to get messages")
 	}
 	
 	// Reverse to chronological order if needed, or client handles it

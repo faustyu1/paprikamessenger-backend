@@ -1,11 +1,13 @@
 package handlers
 
 import (
-	"errors"
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
-	"paprika-backend/internal/auth"
+	"paprika-backend/internal/cache"
+	"paprika-backend/internal/constants"
 	"paprika-backend/internal/database"
 	"paprika-backend/internal/media"
 	"paprika-backend/internal/models"
@@ -13,28 +15,6 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
-// Helper to get user ID from context (JWT)
-func getUserID(c echo.Context) (uint, error) {
-	authHeader := c.Request().Header.Get("Authorization")
-	if authHeader == "" {
-		return 0, errors.New("missing header")
-	}
-	parts := strings.Split(authHeader, " ")
-	if len(parts) != 2 || parts[0] != "Bearer" {
-		return 0, errors.New("invalid header")
-	}
-	
-	claims, err := auth.ValidateToken(parts[1])
-	if err != nil {
-		return 0, err
-	}
-	
-	idFloat, ok := claims["id"].(float64)
-	if !ok {
-		return 0, errors.New("idx")
-	}
-	return uint(idFloat), nil
-}
 
 // SearchUsers allows finding users by username (public profile)
 func SearchUsers(c echo.Context) error {
@@ -45,24 +25,14 @@ func SearchUsers(c echo.Context) error {
 
 	var users []models.User
 	// Simple partial match search
-	if result := database.DB.Where("LOWER(username) LIKE LOWER(?)", "%"+query+"%").Limit(20).Find(&users); result.Error != nil {
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": result.Error.Error()})
+	if result := database.DB.Where("LOWER(username) LIKE LOWER(?)", "%"+query+"%").Limit(constants.DefaultUsersLimit).Find(&users); result.Error != nil {
+		return logAndReturnError(c, http.StatusInternalServerError, "Error searching users", result.Error, "Failed to search users")
 	}
 
-	// Filter sensitive info just in case (though json tags handle password)
+	// Filter sensitive info
 	var publicProfiles []map[string]interface{}
 	for _, u := range users {
-		publicProfiles = append(publicProfiles, map[string]interface{}{
-			"id":         u.ID,
-			"username":   u.Username,
-			"first_name": u.FirstName,
-			"last_name":  u.LastName,
-			"bio":        u.Bio,
-			"avatar":     u.Avatar,
-			"public_key": u.PublicKey,
-			"is_online":  u.IsOnline,
-			"last_seen":  u.LastSeen,
-		})
+		publicProfiles = append(publicProfiles, userToPublicProfile(u))
 	}
 
 	return c.JSON(http.StatusOK, publicProfiles)
@@ -74,51 +44,56 @@ func GetMyProfile(c echo.Context) error {
 		return c.JSON(http.StatusUnauthorized, map[string]string{"error": err.Error()})
 	}
 
-	var user models.User
-	if err := database.DB.First(&user, userID).Error; err != nil {
-		return c.JSON(http.StatusNotFound, map[string]string{"error": "User not found"})
+	// Try cache first
+	cacheKey := fmt.Sprintf("user:profile:%d", userID)
+	var cachedProfile map[string]interface{}
+	if err := cache.Get(cacheKey, &cachedProfile); err == nil {
+		return c.JSON(http.StatusOK, cachedProfile)
 	}
 
-	return c.JSON(http.StatusOK, map[string]interface{}{
-		"id":         user.ID,
-		"username":   user.Username,
-		"first_name": user.FirstName,
-		"last_name":  user.LastName,
-		"bio":        user.Bio,
-		"avatar":     user.Avatar,
-		"public_key": user.PublicKey,
-		"is_online":  user.IsOnline,
-		"last_seen":  user.LastSeen,
-	})
+	var user models.User
+	if err := database.DB.First(&user, userID).Error; err != nil {
+		return logAndReturnError(c, http.StatusNotFound, "User not found", err, "User not found")
+	}
+
+	profile := userToPublicProfile(user)
+	
+	// Cache for 5 minutes
+	cache.Set(cacheKey, profile, 5*time.Minute)
+
+	return c.JSON(http.StatusOK, profile)
 }
 
 // GetUserProfile - Get another user's public profile
 func GetUserProfile(c echo.Context) error {
 	idParam := c.Param("id")
+	
+	// Try cache first
+	cacheKey := fmt.Sprintf("user:profile:%s", idParam)
+	var cachedProfile map[string]interface{}
+	if err := cache.Get(cacheKey, &cachedProfile); err == nil {
+		return c.JSON(http.StatusOK, cachedProfile)
+	}
+	
 	var user models.User
 	if err := database.DB.First(&user, idParam).Error; err != nil {
-		return c.JSON(http.StatusNotFound, map[string]string{"error": "User not found"})
+		return logAndReturnError(c, http.StatusNotFound, "User not found", err, "User not found")
 	}
 
+	profile := userToPublicProfile(user)
+	
+	// Cache for 5 minutes
+	cache.Set(cacheKey, profile, 5*time.Minute)
+
 	// Return public info only
-	return c.JSON(http.StatusOK, map[string]interface{}{
-		"id":         user.ID,
-		"username":   user.Username,
-		"first_name": user.FirstName,
-		"last_name":  user.LastName,
-		"bio":        user.Bio,
-		"avatar":     user.Avatar,
-		"public_key": user.PublicKey,
-		"is_online":  user.IsOnline,
-		"last_seen":  user.LastSeen,
-	})
+	return c.JSON(http.StatusOK, profile)
 }
 
 type UpdateProfileRequest struct {
-	Username  string `json:"username"`
-	FirstName string `json:"first_name"`
-	LastName  string `json:"last_name"`
-	Bio       string `json:"bio"`
+	Username  string `json:"username" validate:"omitempty,min=3,max=32,alphanum"`
+	FirstName string `json:"first_name" validate:"omitempty,max=64"`
+	LastName  string `json:"last_name" validate:"omitempty,max=64"`
+	Bio       string `json:"bio" validate:"max=500"`
 }
 
 func UpdateProfile(c echo.Context) error {
@@ -134,12 +109,18 @@ func UpdateProfile(c echo.Context) error {
 
 	var user models.User
 	if err := database.DB.First(&user, userID).Error; err != nil {
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "User not found"})
+		return logAndReturnError(c, http.StatusInternalServerError, "User not found", err, "User not found")
 	}
 
-	if req.Username != "" {
-		user.Username = req.Username
+	// Check username uniqueness if updating
+	if req.Username != "" && req.Username != user.Username {
+		var existing models.User
+		if err := database.DB.Where("username = ?", strings.ToLower(req.Username)).First(&existing).Error; err == nil {
+			return c.JSON(http.StatusConflict, map[string]string{"error": "Username already taken"})
+		}
+		user.Username = strings.ToLower(req.Username)
 	}
+
 	if req.FirstName != "" {
 		user.FirstName = req.FirstName
 	}
@@ -149,20 +130,13 @@ func UpdateProfile(c echo.Context) error {
 	user.Bio = req.Bio // Allow clearing bio
 
 	if err := database.DB.Save(&user).Error; err != nil {
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return logAndReturnError(c, http.StatusInternalServerError, "Failed to update user", err, "Failed to update profile")
 	}
 
-	return c.JSON(http.StatusOK, map[string]interface{}{
-		"id":         user.ID,
-		"username":   user.Username,
-		"first_name": user.FirstName,
-		"last_name":  user.LastName,
-		"bio":        user.Bio,
-		"avatar":     user.Avatar,
-		"public_key": user.PublicKey,
-		"is_online":  user.IsOnline,
-		"last_seen":  user.LastSeen,
-	})
+	// Invalidate cache
+	cache.Delete(fmt.Sprintf("user:profile:%d", userID))
+
+	return c.JSON(http.StatusOK, userToPublicProfile(user))
 }
 
 func UploadAvatar(c echo.Context) error {
@@ -191,16 +165,11 @@ func UploadAvatar(c echo.Context) error {
 
 	user.Avatar = avatarURL
 	if err := database.DB.Save(&user).Error; err != nil {
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return logAndReturnError(c, http.StatusInternalServerError, "Failed to update avatar", err, "Failed to update avatar")
 	}
 
-	return c.JSON(http.StatusOK, map[string]interface{}{
-		"id":         user.ID,
-		"username":   user.Username,
-		"first_name": user.FirstName,
-		"last_name":  user.LastName,
-		"bio":        user.Bio,
-		"avatar":     user.Avatar,
-		"public_key": user.PublicKey,
-	})
+	// Invalidate cache
+	cache.Delete(fmt.Sprintf("user:profile:%d", userID))
+
+	return c.JSON(http.StatusOK, userToPublicProfile(user))
 }

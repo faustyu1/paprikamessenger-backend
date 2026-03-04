@@ -12,8 +12,8 @@ type Bot struct {
 	OwnerID uint `json:"owner_id"` // User who owns the bot
 
 	Name     string `json:"name"`
-	Username string `gorm:"uniqueIndex;not null" json:"username"` // @botname
-	Token    string `gorm:"uniqueIndex;not null" json:"-"`        // API Token for the bot
+	Username string `gorm:"unique;not null" json:"username"` // @botname
+	Token    string `gorm:"unique;not null" json:"-"`        // API Token for the bot
 
 	Description string `json:"description"`
 }

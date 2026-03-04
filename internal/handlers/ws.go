@@ -1,8 +1,10 @@
 package handlers
 
 import (
+	"encoding/json"
 	"log"
 	"net/http"
+	"os"
 	"paprika-backend/internal/realtime"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -23,10 +25,13 @@ func WebSocketHandler(c echo.Context) error {
 		return c.String(http.StatusUnauthorized, "Missing token")
 	}
 	
+	// Get JWT secret from environment
+	jwtSecret := os.Getenv("JWT_SECRET")
+	
 	// Simply parse token without validation logic duplication (in real app use middleware)
 	// assuming we trust the token if it parses with our secret (simplified)
 	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
-		return []byte("super-secret-key-change-me"), nil
+		return []byte(jwtSecret), nil
 	})
 	
 	if err != nil || !token.Valid {
@@ -64,12 +69,38 @@ func WebSocketHandler(c echo.Context) error {
 			break
 		}
 
-		// Handle incoming message (Echo back or Route)
-		// For prototype, we'll just log it. Real implementation would parse EncryptedPacket
-		log.Printf("Received msg from %d: %d bytes", userID, len(message))
-		
-		// Example: Echo back
-		// err = ws.WriteMessage(mt, message)
+
+		// Handle incoming message
+		var msg map[string]interface{}
+		if err := json.Unmarshal(message, &msg); err != nil {
+			log.Printf("JSON parse error: %v", err)
+			continue
+		}
+
+		// Route based on event type
+		eventType, ok := msg["event"].(string)
+		if !ok {
+			log.Printf("Missing or invalid event type")
+			continue
+		}
+
+		switch eventType {
+		case "call:offer", "call:answer", "call:ice_candidate":
+			// Forward signaling to target user
+			targetUserID, ok := msg["target_user_id"].(float64)
+			if !ok {
+				log.Printf("Missing target_user_id in call signal")
+				continue
+			}
+
+			// Add sender information
+			msg["from_user_id"] = userIDFloat
+
+			realtime.GlobalManager.SendToUser(uint(targetUserID), msg)
+
+		default:
+			log.Printf("Unknown event type: %s", eventType)
+		}
 	}
 
 	return nil

@@ -16,8 +16,10 @@ type CreateStoryRequest struct {
 }
 
 func CreateStory(c echo.Context) error {
-	// Mock user ID
-	userID := uint(1)
+	userID, err := getUserID(c)
+	if err != nil {
+		return c.JSON(http.StatusUnauthorized, map[string]string{"error": err.Error()})
+	}
 
 	req := new(CreateStoryRequest)
 	if err := c.Bind(req); err != nil {
@@ -30,12 +32,15 @@ func CreateStory(c echo.Context) error {
 		MediaType: req.MediaType,
 		Caption:   req.Caption,
 		CreatedAt: time.Now(),
-		ExpiresAt: time.Now().Add(24 * time.Hour),
+		ExpiresAt: time.Now().Add(24 * time.Hour).Unix(),
 	}
 
 	if result := database.DB.Create(&story); result.Error != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": result.Error.Error()})
 	}
+
+	// Load user info for response
+	database.DB.Preload("User").First(&story, story.ID)
 
 	return c.JSON(http.StatusOK, story)
 }
@@ -43,8 +48,8 @@ func CreateStory(c echo.Context) error {
 func GetStories(c echo.Context) error {
 	var stories []models.Story
 	
-	// Get active stories
-	result := database.DB.Where("expires_at > ?", time.Now()).Find(&stories)
+	// Get active stories with user info
+	result := database.DB.Preload("User").Where("expires_at > ?", time.Now().Unix()).Find(&stories)
 	if result.Error != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": result.Error.Error()})
 	}

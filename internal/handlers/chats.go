@@ -31,47 +31,37 @@ func CreateChat(c echo.Context) error {
 	if req.Type == models.ChatTypePrivate && req.RecipientID != nil {
 		recipientID := *req.RecipientID
 		
-		var existingChatID uint
+		var existingChat models.Chat
 		
 		if recipientID == userID {
-			// Self Chat: Check for private chat where I am the only member
-			// Note: This assumes self-chats strictly have 1 member. 
-			// If existing logic created 2 members for self, we should handle that too, 
-			// but for now we enforce 1 member for new ones.
-			// Helper query: find private chat with me as member, count members = 1? 
-			// Or just rely on our creation logic. 
-			// Let's use a simpler check: do I have a private chat where member_id=me? 
-			// and no other members?
-			database.DB.Raw(`
-				SELECT cm.chat_id
-				FROM chat_members cm
-				JOIN chats c ON c.id = cm.chat_id
-				WHERE cm.user_id = ? AND c.type = ?
-				GROUP BY cm.chat_id
-				HAVING COUNT(*) = 1
-				LIMIT 1
-			`, userID, models.ChatTypePrivate).Scan(&existingChatID)
-		} else {
-			// Normal P2P
-			database.DB.Raw(`
-				SELECT c.id
-				FROM chats c
-				INNER JOIN chat_members cm1 ON c.id = cm1.chat_id
-				INNER JOIN chat_members cm2 ON c.id = cm2.chat_id
-				WHERE c.type = ? AND cm1.user_id = ? AND cm2.user_id = ?
-				LIMIT 1
-			`, models.ChatTypePrivate, userID, recipientID).Scan(&existingChatID)
-		}
-
-		if existingChatID != 0 {
-			var existingChat models.Chat
-			if err := database.DB.First(&existingChat, existingChatID).Error; err == nil {
-				// We don't augment title here because GetChat handled it, 
-				// but let's be consistent just in case client uses this response directly.
-				if recipientID == userID {
-					existingChat.Title = "Saved Messages"
-				}
+			// Self Chat: Find private chat where current user is the only member
+			err := database.DB.
+				Joins("JOIN chat_members cm ON cm.chat_id = chats.id").
+				Where("chats.type = ? AND cm.user_id = ?", models.ChatTypePrivate, userID).
+				Group("chats.id").
+				Having("COUNT(cm.user_id) = 1").
+				First(&existingChat).Error
+			
+			if err == nil {
+				existingChat.Title = "Saved Messages"
 				return c.JSON(http.StatusOK, existingChat)
+			}
+		} else {
+			// Normal P2P: Find chat where both users are members
+			var chatID uint
+			err := database.DB.Table("chats").
+				Select("chats.id").
+				Joins("JOIN chat_members cm1 ON chats.id = cm1.chat_id AND cm1.user_id = ?", userID).
+				Joins("JOIN chat_members cm2 ON chats.id = cm2.chat_id AND cm2.user_id = ?", recipientID).
+				Where("chats.type = ?", models.ChatTypePrivate).
+				Group("chats.id").
+				Having("COUNT(DISTINCT cm1.user_id) = 1 AND COUNT(DISTINCT cm2.user_id) = 1").
+				Pluck("chats.id", &chatID).Error
+			
+			if err == nil && chatID != 0 {
+				if err := database.DB.First(&existingChat, chatID).Error; err == nil {
+					return c.JSON(http.StatusOK, existingChat)
+				}
 			}
 		}
 	}
@@ -191,34 +181,108 @@ func GetChats(c echo.Context) error {
 
 	var response []ChatResponse
 
-	// Dynamic Title adjustment for Private Chats & Count Members
+	// Collect all chat IDs for batch processing
+	chatIDs := make([]uint, len(chats))
+	for i, chat := range chats {
+		chatIDs[i] = chat.ID
+	}
+
+	// Batch fetch member counts
+	type MemberCount struct {
+		ChatID uint
+		Count  int64
+	}
+	var memberCounts []MemberCount
+	database.DB.Model(&models.ChatMember{}).
+		Select("chat_id, COUNT(*) as count").
+		Where("chat_id IN ?", chatIDs).
+		Group("chat_id").
+		Scan(&memberCounts)
+	
+	memberCountMap := make(map[uint]int64)
+	for _, mc := range memberCounts {
+		memberCountMap[mc.ChatID] = mc.Count
+	}
+
+	// Batch fetch current user's chat members (for last_read_message_id)
+	var userMembers []models.ChatMember
+	database.DB.Where("chat_id IN ? AND user_id = ?", chatIDs, userID).Find(&userMembers)
+	
+	userMemberMap := make(map[uint]models.ChatMember)
+	for _, um := range userMembers {
+		userMemberMap[um.ChatID] = um
+	}
+
+	// Batch fetch unread counts
+	type UnreadCount struct {
+		ChatID uint
+		Count  int64
+	}
+	
+	// Build unread count query - need to check messages after last_read_message_id for each chat
+	unreadCountMap := make(map[uint]int64)
+	for chatID, member := range userMemberMap {
+		var count int64
+		database.DB.Model(&models.Message{}).
+			Where("chat_id = ? AND id > ?", chatID, member.LastReadMessageID).
+			Count(&count)
+		unreadCountMap[chatID] = count
+	}
+
+	// Batch fetch other members for private chats (to get other user info)
+	privateChatIDs := make([]uint, 0)
+	for _, chat := range chats {
+		if chat.Type == models.ChatTypePrivate {
+			privateChatIDs = append(privateChatIDs, chat.ID)
+		}
+	}
+
+	var otherMembers []models.ChatMember
+	if len(privateChatIDs) > 0 {
+		database.DB.Where("chat_id IN ? AND user_id != ?", privateChatIDs, userID).Find(&otherMembers)
+	}
+	
+	otherMemberMap := make(map[uint]models.ChatMember)
+	for _, om := range otherMembers {
+		if _, exists := otherMemberMap[om.ChatID]; !exists {
+			otherMemberMap[om.ChatID] = om
+		}
+	}
+
+	// Collect other user IDs and batch fetch users
+	otherUserIDs := make([]uint, 0)
+	for _, om := range otherMembers {
+		otherUserIDs = append(otherUserIDs, om.UserID)
+	}
+	
+	var otherUsers []models.User
+	if len(otherUserIDs) > 0 {
+		database.DB.Where("id IN ?", otherUserIDs).Find(&otherUsers)
+	}
+	
+	otherUserMap := make(map[uint]models.User)
+	for _, u := range otherUsers {
+		otherUserMap[u.ID] = u
+	}
+
+	// Build response with all pre-fetched data
 	for _, chat := range chats {
 		res := ChatResponse{Chat: chat}
 		
-		// Count Members
-		var count int64
-		database.DB.Model(&models.ChatMember{}).Where("chat_id = ?", chat.ID).Count(&count)
-		res.MembersCount = count
-
-		// Unread Count Logic
-		var member models.ChatMember
-		if err := database.DB.Where("chat_id = ? AND user_id = ?", chat.ID, userID).First(&member).Error; err == nil {
-			var unread int64
-			database.DB.Model(&models.Message{}).
-				Where("chat_id = ? AND id > ?", chat.ID, member.LastReadMessageID).
-				Count(&unread)
-			res.UnreadCount = unread
+		// Set member count
+		if count, ok := memberCountMap[chat.ID]; ok {
+			res.MembersCount = count
 		}
 
+		// Set unread count
+		if count, ok := unreadCountMap[chat.ID]; ok {
+			res.UnreadCount = count
+		}
 
+		// Handle private chat title
 		if chat.Type == models.ChatTypePrivate {
-			var otherMembers []models.ChatMember
-			database.DB.Where("chat_id = ? AND user_id != ?", chat.ID, userID).Limit(1).Find(&otherMembers)
-			
-			if len(otherMembers) > 0 {
-				otherMember := otherMembers[0]
-				var otherUser models.User
-				if database.DB.First(&otherUser, otherMember.UserID).Error == nil {
+			if otherMember, ok := otherMemberMap[chat.ID]; ok {
+				if otherUser, ok := otherUserMap[otherMember.UserID]; ok {
 					name := otherUser.Username
 					if otherUser.FirstName != "" || otherUser.LastName != "" {
 						name = (otherUser.FirstName + " " + otherUser.LastName)
@@ -227,9 +291,11 @@ func GetChats(c echo.Context) error {
 					res.OtherUserID = otherUser.ID
 				}
 			} else {
+				// Self chat
 				res.Chat.Title = "Saved Messages"
 			}
 		}
+		
 		response = append(response, res)
 	}
 	

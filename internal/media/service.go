@@ -3,6 +3,7 @@ package media
 import (
 	"context"
 	"fmt"
+	"log"
 	"mime/multipart"
 	"os"
 	"path/filepath"
@@ -38,7 +39,7 @@ func Init() {
 		Secure: useSSL,
 	})
 	if err != nil {
-		fmt.Printf("Error initializing MinIO client: %v\n", err)
+		log.Fatalf("Error initializing MinIO client: %v", err)
 	}
 }
 

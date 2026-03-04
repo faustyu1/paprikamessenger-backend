@@ -1,80 +1,205 @@
 package main
 
 import (
-	"log"
+	"context"
 	"net/http"
 	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
 
+	"paprika-backend/internal/cache"
 	"paprika-backend/internal/database"
+	"paprika-backend/internal/fcm"
 	"paprika-backend/internal/handlers"
+	"paprika-backend/internal/logger"
 	"paprika-backend/internal/media"
-	"paprika-backend/internal/models"
+	"paprika-backend/internal/middleware"
+	"paprika-backend/internal/validation"
+	"paprika-backend/migrations"
 
+	"github.com/joho/godotenv"
 	"github.com/labstack/echo/v4"
-	"github.com/labstack/echo/v4/middleware"
+	echomiddleware "github.com/labstack/echo/v4/middleware"
+	"go.uber.org/zap"
+	"golang.org/x/time/rate"
 )
 
 func main() {
+	// Load environment variables from .env file
+	if err := godotenv.Load(); err != nil {
+		// Log to stdout as logger is not initialized yet
+		os.Stderr.WriteString("Warning: .env file not found, using system environment variables\n")
+	}
+
+	// Initialize Logger
+	logger.Init()
+	defer logger.Sync()
+
+	// Validate required environment variables
+	requiredEnvVars := []string{"JWT_SECRET", "DB_HOST", "DB_USER", "DB_PASSWORD", "DB_NAME"}
+	for _, envVar := range requiredEnvVars {
+		if os.Getenv(envVar) == "" {
+			logger.Log.Fatal("Missing required environment variable",
+				zap.String("variable", envVar))
+		}
+	}
+
 	// Initialize Database
 	database.Connect()
-	database.AutoMigrate(&models.User{}, &models.Bot{}, &models.Story{}, &models.Chat{}, &models.Message{}, &models.ChatMember{})
+	
+	// Run Database Migrations
+	sqlDB, err := database.DB.DB()
+	if err != nil {
+		logger.Log.Fatal("Failed to get database instance for migrations",
+			zap.Error(err))
+	}
+	if err := migrations.Run(sqlDB); err != nil {
+		logger.Log.Fatal("Failed to run database migrations",
+			zap.Error(err))
+	}
+	logger.Log.Info("Database migrations completed successfully")
+
+	// Initialize Cache (Redis)
+	cache.Init()
+
+	// Initialize Media Service
+	media.Init()
+
+	// Initialize Firebase Cloud Messaging
+	if err := fcm.Init(); err != nil {
+		logger.Log.Warn("FCM initialization failed, push notifications will be disabled",
+			zap.Error(err))
+	}
+
+	// Initialize Validator
+	validation.Init()
 
 	// Initialize Echo instance
 	e := echo.New()
 
-	// Middleware
-	e.Use(middleware.Logger())
-	e.Use(middleware.Recover())
-	e.Use(middleware.CORS())
+	// Global Middleware
+	e.Use(echomiddleware.Logger())
+	e.Use(echomiddleware.Recover())
 
-	// Routes
-	e.POST("/register", handlers.Register)
-	e.POST("/login", handlers.Login)
-	e.GET("/ws", handlers.WebSocketHandler)
-	
-	// Bot API
-	e.POST("/bots/create", handlers.CreateBot) // Should be protected
-	e.POST("/bot/:token/webhook", handlers.BotWebhook)
+	// Configure CORS
+	allowedOrigins := os.Getenv("ALLOWED_ORIGINS")
+	if allowedOrigins == "" {
+		allowedOrigins = "http://localhost:3000,http://localhost:8080" // Default for development
+	}
+	e.Use(echomiddleware.CORSWithConfig(echomiddleware.CORSConfig{
+		AllowOrigins: strings.Split(allowedOrigins, ","),
+		AllowMethods: []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete},
+		AllowHeaders: []string{echo.HeaderOrigin, echo.HeaderContentType, echo.HeaderAccept, echo.HeaderAuthorization},
+	}))
 
-	// Media API
-	media.Init()
-	e.POST("/media/upload", handlers.UploadMedia)
-	e.GET("/media/:filename", handlers.GetMedia) // Handles /media/{uuid}
-	e.GET("/media/check", handlers.CheckS3Handler)
+	// Rate Limiter for Auth Routes (5 requests per minute per IP)
+	authRateLimiter := middleware.NewRateLimiter(rate.Limit(5.0/60.0), 5)
 
-	// Stories API
-	e.POST("/stories", handlers.CreateStory)
-	e.GET("/stories", handlers.GetStories)
-
-	// User API
-	e.GET("/users/search", handlers.SearchUsers)
-	e.GET("/users/:id", handlers.GetUserProfile)
-	e.GET("/me", handlers.GetMyProfile)
-	e.POST("/me/profile", handlers.UpdateProfile)
-	e.POST("/me/avatar", handlers.UploadAvatar)
-
-	// Chat API (Groups/Channels)
-	e.POST("/chats", handlers.CreateChat)
-	e.GET("/chats", handlers.GetChats)
-	e.GET("/chats/:id", handlers.GetChat)
-	e.POST("/chats/:id/members", handlers.AddChatMember)
-	e.POST("/chats/:id/read", handlers.MarkChatRead)
-	e.POST("/chats/:id/messages", handlers.SendMessage)
-	e.GET("/chats/:id/messages", handlers.GetChatMessages)
-
+	// Public Routes (no auth required)
+	e.POST("/register", handlers.Register, authRateLimiter.Middleware())
+	e.POST("/login", handlers.Login, authRateLimiter.Middleware())
 	e.GET("/", func(c echo.Context) error {
 		return c.String(http.StatusOK, "Paprika Messenger Backend is Running")
 	})
-
 	e.GET("/health", func(c echo.Context) error {
 		return c.JSON(http.StatusOK, map[string]string{"status": "ok"})
 	})
+
+	// Bot Webhooks (public but should validate token in handler)
+	e.POST("/bot/:token/webhook", handlers.BotWebhook)
+
+	// Public media endpoint
+	e.GET("/media/:filename", handlers.GetMedia)
+
+	// Protected Routes (require authentication)
+	protected := e.Group("")
+	protected.Use(middleware.RequireAuth)
+
+	// WebSocket
+	e.GET("/ws", handlers.WebSocketHandler) // Uses query param token
+
+	// Bot API
+	protected.POST("/bots/create", handlers.CreateBot)
+
+	// Media API
+	protected.POST("/media/upload", handlers.UploadMedia)
+	protected.GET("/media/check", handlers.CheckS3Handler)
+
+	// Stories API
+	protected.POST("/stories", handlers.CreateStory)
+	protected.GET("/stories", handlers.GetStories)
+
+	// User API
+	protected.GET("/users/search", handlers.SearchUsers)
+	protected.GET("/users/:id", handlers.GetUserProfile)
+	protected.GET("/me", handlers.GetMyProfile)
+	protected.POST("/me/profile", handlers.UpdateProfile)
+	protected.POST("/me/avatar", handlers.UploadAvatar)
+
+	// FCM API
+	protected.POST("/fcm/register", handlers.RegisterFCMToken)
+	protected.POST("/fcm/unregister", handlers.UnregisterFCMToken)
+
+	// Chat API (Groups/Channels)
+	protected.POST("/chats", handlers.CreateChat)
+	protected.GET("/chats", handlers.GetChats)
+	protected.GET("/chats/:id", handlers.GetChat)
+	protected.POST("/chats/:id/members", handlers.AddChatMember)
+	protected.POST("/chats/:id/read", handlers.MarkChatRead)
+	protected.POST("/chats/:id/messages", handlers.SendMessage)
+	protected.GET("/chats/:id/messages", handlers.GetChatMessages)
+
+	// Call API (Voice/Video Calls)
+	protected.POST("/calls", handlers.InitiateCall)
+	protected.GET("/calls/history", handlers.GetCallHistory)
+	protected.POST("/calls/:id/accept", handlers.AcceptCall)
+	protected.POST("/calls/:id/reject", handlers.RejectCall)
+	protected.POST("/calls/:id/end", handlers.EndCall)
+
+	// Message Actions (Edit/Delete/Forward)
+	protected.PUT("/messages/:id", handlers.EditMessage)
+	protected.DELETE("/messages/:id", handlers.DeleteMessage)
+	protected.POST("/messages/:id/forward", handlers.ForwardMessage)
+
+	// Stickers API
+	protected.GET("/stickers/packs", handlers.GetStickerPacks)
+	protected.POST("/stickers/packs", handlers.CreateStickerPack)
+	protected.POST("/stickers", handlers.AddSticker)
+	
+	// User Media Uploads (Stickers & GIFs)
+	protected.POST("/user/stickers/pack", handlers.CreateStickerPackByUser)
+	protected.POST("/user/stickers/upload", handlers.UploadSticker)
+	protected.POST("/user/gifs/upload", handlers.UploadGif)
+	protected.POST("/user/voice/upload", handlers.UploadVoiceMessage)
+	protected.POST("/user/video_circle/upload", handlers.UploadVideoCircle)
+
+	// Graceful Shutdown
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
+
+	go func() {
+		<-quit
+		logger.Log.Info("Shutting down server...")
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := e.Shutdown(ctx); err != nil {
+			logger.Log.Fatal("Server forced to shutdown", zap.Error(err))
+		}
+	}()
 
 	// Start server
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
 	}
-	log.Printf("Starting server on port %s", port)
-	e.Logger.Fatal(e.Start(":" + port))
+	logger.Log.Info("Starting Paprika Messenger Backend",
+		zap.String("port", port),
+		zap.String("environment", os.Getenv("ENVIRONMENT")))
+	
+	if err := e.Start(":" + port); err != nil && err != http.ErrServerClosed {
+		logger.Log.Fatal("Server startup failed", zap.Error(err))
+	}
+	logger.Log.Info("Server exited gracefully")
 }

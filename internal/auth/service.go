@@ -2,17 +2,19 @@ package auth
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
+	"paprika-backend/internal/constants"
 	"paprika-backend/internal/database"
 	"paprika-backend/internal/models"
 )
 
-var secretKey = []byte("super-secret-key-change-me") // In production, load from env
+var secretKey []byte
 
 // Register creates a new user and returns their token
 func Register(username, password, publicKey, firstName, lastName string) (string, error) {
@@ -29,13 +31,13 @@ func Register(username, password, publicKey, firstName, lastName string) (string
 		return "", errors.New("username cannot start with a number")
 	}
 
-	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(password), constants.BcryptCost)
 	if err != nil {
 		return "", err
 	}
 
 	user := models.User{
-		Username:  username,
+		Username:  strings.ToLower(username), // Force lowercase for consistency
 		Password:  string(hashedPassword),
 		PublicKey: publicKey,
 		FirstName: firstName,

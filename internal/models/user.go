@@ -12,7 +12,7 @@ type User struct {
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
 
-	Username string `gorm:"uniqueIndex;not null" json:"username"`
+	Username string `gorm:"unique;not null" json:"username"`
 	Password string `json:"-"` // Never return password
 	Bio      string `json:"bio"`
 	Avatar   string `json:"avatar"`
@@ -21,6 +21,10 @@ type User struct {
 
 	// Public Key for E2E Encryption (stored as base64 or hex)
 	PublicKey string `json:"public_key"`
+
+	// Push Notifications
+	FCMToken string `json:"-"` // Do not expose FCM token in API
+	DeviceID string `json:"-"` // Device identifier for multiple devices
 
 	// Presence
 	IsOnline bool  `json:"is_online"`

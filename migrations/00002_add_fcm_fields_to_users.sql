@@ -1,0 +1,7 @@
+-- +goose Up
+ALTER TABLE users ADD COLUMN IF NOT EXISTS fcm_token TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS device_id VARCHAR(255);
+
+-- +goose Down
+ALTER TABLE users DROP COLUMN IF EXISTS fcm_token;
+ALTER TABLE users DROP COLUMN IF EXISTS device_id;
