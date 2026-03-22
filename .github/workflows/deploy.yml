@@ -58,33 +58,12 @@ jobs:
           host: ${{ secrets.SERVER_HOST }}
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SERVER_SSH_KEY }}
-          envs: GH_PAT,GITHUB_ACTOR,SERVER_PASS,JWT_SECRET,DB_HOST,DB_USER,DB_PASSWORD,DB_NAME,REDIS_URL,S3_ENDPOINT_URL,S3_ACCESS_KEY,S3_SECRET_KEY,S3_BUCKET,FIREBASE_CREDENTIALS_JSON,TURN_HOST,TURN_USER,TURN_PASSWORD,SENTRY_DSN,TELEGRAM_BOT_TOKEN,TELEGRAM_CHAT_ID,ALLOWED_ORIGINS,ENVIRONMENT
+          envs: GH_PAT,GITHUB_ACTOR,ENV_FILE,SERVER_PASS
           script: |
             export PATH=$PATH:/usr/local/bin:/usr/bin
             cd ~/paprika
 
-            cat > .env << EOF
-            JWT_SECRET=${JWT_SECRET}
-            DB_HOST=${DB_HOST}
-            DB_USER=${DB_USER}
-            DB_PASSWORD=${DB_PASSWORD}
-            DB_NAME=${DB_NAME}
-            REDIS_URL=${REDIS_URL}
-            S3_ENDPOINT_URL=${S3_ENDPOINT_URL}
-            S3_ACCESS_KEY=${S3_ACCESS_KEY}
-            S3_SECRET_KEY=${S3_SECRET_KEY}
-            S3_BUCKET=${S3_BUCKET}
-            FIREBASE_CREDENTIALS_JSON=${FIREBASE_CREDENTIALS_JSON}
-            TURN_HOST=${TURN_HOST}
-            TURN_USER=${TURN_USER}
-            TURN_PASSWORD=${TURN_PASSWORD}
-            SENTRY_DSN=${SENTRY_DSN}
-            TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
-            TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID}
-            ALLOWED_ORIGINS=${ALLOWED_ORIGINS}
-            ENVIRONMENT=${ENVIRONMENT}
-            PORT=4242
-            EOF
+            printf '%s' "$ENV_FILE" > .env
 
             echo "$SERVER_PASS" | sudo -S docker login ghcr.io -u "$GITHUB_ACTOR" -p "$GH_PAT"
             echo "$SERVER_PASS" | sudo -S docker compose pull app
@@ -93,23 +72,5 @@ jobs:
             echo "$SERVER_PASS" | sudo -S docker image prune -f
         env:
           GH_PAT: ${{ secrets.GH_PAT }}
+          ENV_FILE: ${{ secrets.ENV_FILE }}
           SERVER_PASS: ${{ secrets.SERVER_PASS }}
-          JWT_SECRET: ${{ secrets.JWT_SECRET }}
-          DB_HOST: ${{ secrets.DB_HOST }}
-          DB_USER: ${{ secrets.DB_USER }}
-          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-          DB_NAME: ${{ secrets.DB_NAME }}
-          REDIS_URL: ${{ secrets.REDIS_URL }}
-          S3_ENDPOINT_URL: ${{ secrets.S3_ENDPOINT_URL }}
-          S3_ACCESS_KEY: ${{ secrets.S3_ACCESS_KEY }}
-          S3_SECRET_KEY: ${{ secrets.S3_SECRET_KEY }}
-          S3_BUCKET: ${{ secrets.S3_BUCKET }}
-          FIREBASE_CREDENTIALS_JSON: ${{ secrets.FIREBASE_CREDENTIALS_JSON }}
-          TURN_HOST: ${{ secrets.TURN_HOST }}
-          TURN_USER: ${{ secrets.TURN_USER }}
-          TURN_PASSWORD: ${{ secrets.TURN_PASSWORD }}
-          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          ALLOWED_ORIGINS: ${{ secrets.ALLOWED_ORIGINS }}
-          ENVIRONMENT: ${{ secrets.ENVIRONMENT }}
