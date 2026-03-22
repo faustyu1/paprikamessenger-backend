@@ -361,6 +361,264 @@ func GetChat(c echo.Context) error {
 	return c.JSON(http.StatusOK, res)
 }
 
+type GroupMemberResponse struct {
+	UserID    uint   `json:"user_id"`
+	Username  string `json:"username"`
+	FirstName string `json:"first_name"`
+	LastName  string `json:"last_name"`
+	Avatar    string `json:"avatar"`
+	Role      string `json:"role"`
+	IsOnline  bool   `json:"is_online"`
+}
+
+func GetChatMembers(c echo.Context) error {
+	userID, err := getUserID(c)
+	if err != nil {
+		return c.JSON(http.StatusUnauthorized, map[string]string{"error": err.Error()})
+	}
+
+	chatID := c.Param("id")
+	var chat models.Chat
+	if err := database.DB.First(&chat, chatID).Error; err != nil {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "Chat not found"})
+	}
+
+	var member models.ChatMember
+	if err := database.DB.Where("chat_id = ? AND user_id = ?", chat.ID, userID).First(&member).Error; err != nil {
+		return c.JSON(http.StatusForbidden, map[string]string{"error": "Access denied"})
+	}
+
+	var members []models.ChatMember
+	database.DB.Where("chat_id = ?", chat.ID).Find(&members)
+
+	userIDs := make([]uint, len(members))
+	for i, m := range members {
+		userIDs[i] = m.UserID
+	}
+
+	var users []models.User
+	database.DB.Where("id IN ?", userIDs).Find(&users)
+	userMap := make(map[uint]models.User)
+	for _, u := range users {
+		userMap[u.ID] = u
+	}
+	roleMap := make(map[uint]string)
+	for _, m := range members {
+		roleMap[m.UserID] = m.Role
+	}
+
+	var result []GroupMemberResponse
+	for _, u := range users {
+		result = append(result, GroupMemberResponse{
+			UserID:    u.ID,
+			Username:  u.Username,
+			FirstName: u.FirstName,
+			LastName:  u.LastName,
+			Avatar:    u.Avatar,
+			Role:      roleMap[u.ID],
+			IsOnline:  u.IsOnline,
+		})
+	}
+
+	return c.JSON(http.StatusOK, result)
+}
+
+func RemoveChatMember(c echo.Context) error {
+	userID, err := getUserID(c)
+	if err != nil {
+		return c.JSON(http.StatusUnauthorized, map[string]string{"error": err.Error()})
+	}
+
+	chatID := c.Param("id")
+	targetUserID := c.Param("userId")
+
+	var chat models.Chat
+	if err := database.DB.First(&chat, chatID).Error; err != nil {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "Chat not found"})
+	}
+
+	// Only owner or admin can remove members
+	var requester models.ChatMember
+	if err := database.DB.Where("chat_id = ? AND user_id = ?", chat.ID, userID).First(&requester).Error; err != nil {
+		return c.JSON(http.StatusForbidden, map[string]string{"error": "Access denied"})
+	}
+	if requester.Role != "admin" && chat.OwnerID != userID {
+		return c.JSON(http.StatusForbidden, map[string]string{"error": "Only admins can remove members"})
+	}
+
+	// Cannot remove owner
+	if chat.OwnerID != 0 {
+		var targetID uint
+		if _, err := fmt.Sscanf(targetUserID, "%d", &targetID); err == nil {
+			if targetID == chat.OwnerID {
+				return c.JSON(http.StatusBadRequest, map[string]string{"error": "Cannot remove chat owner"})
+			}
+		}
+	}
+
+	if err := database.DB.Where("chat_id = ? AND user_id = ?", chatID, targetUserID).Delete(&models.ChatMember{}).Error; err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "Failed to remove member"})
+	}
+
+	return c.JSON(http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func LeaveChat(c echo.Context) error {
+	userID, err := getUserID(c)
+	if err != nil {
+		return c.JSON(http.StatusUnauthorized, map[string]string{"error": err.Error()})
+	}
+
+	chatID := c.Param("id")
+	var chat models.Chat
+	if err := database.DB.First(&chat, chatID).Error; err != nil {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "Chat not found"})
+	}
+
+	if chat.Type == models.ChatTypePrivate {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "Cannot leave private chat"})
+	}
+
+	if chat.OwnerID == userID {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "Owner cannot leave. Transfer ownership or delete the group."})
+	}
+
+	if err := database.DB.Where("chat_id = ? AND user_id = ?", chat.ID, userID).Delete(&models.ChatMember{}).Error; err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "Failed to leave chat"})
+	}
+
+	return c.JSON(http.StatusOK, map[string]string{"status": "ok"})
+}
+
+type UpdateChatRequest struct {
+	Title       string `json:"title"`
+	Description string `json:"description"`
+}
+
+func UpdateChat(c echo.Context) error {
+	userID, err := getUserID(c)
+	if err != nil {
+		return c.JSON(http.StatusUnauthorized, map[string]string{"error": err.Error()})
+	}
+
+	chatID := c.Param("id")
+	var chat models.Chat
+	if err := database.DB.First(&chat, chatID).Error; err != nil {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "Chat not found"})
+	}
+
+	var member models.ChatMember
+	if err := database.DB.Where("chat_id = ? AND user_id = ?", chat.ID, userID).First(&member).Error; err != nil {
+		return c.JSON(http.StatusForbidden, map[string]string{"error": "Access denied"})
+	}
+	if member.Role != "admin" && chat.OwnerID != userID {
+		return c.JSON(http.StatusForbidden, map[string]string{"error": "Only admins can edit group info"})
+	}
+
+	req := new(UpdateChatRequest)
+	if err := c.Bind(req); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "Invalid request"})
+	}
+
+	updates := map[string]interface{}{}
+	if req.Title != "" {
+		updates["title"] = req.Title
+	}
+	if req.Description != "" {
+		updates["description"] = req.Description
+	}
+
+	if err := database.DB.Model(&chat).Updates(updates).Error; err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "Failed to update chat"})
+	}
+
+	return c.JSON(http.StatusOK, chat)
+}
+
+func DeleteChat(c echo.Context) error {
+	userID, err := getUserID(c)
+	if err != nil {
+		return c.JSON(http.StatusUnauthorized, map[string]string{"error": err.Error()})
+	}
+
+	chatID := c.Param("id")
+	var chat models.Chat
+	if err := database.DB.First(&chat, chatID).Error; err != nil {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "Chat not found"})
+	}
+
+	if chat.OwnerID != userID {
+		return c.JSON(http.StatusForbidden, map[string]string{"error": "Only owner can delete the group"})
+	}
+
+	database.DB.Where("chat_id = ?", chat.ID).Delete(&models.ChatMember{})
+	if err := database.DB.Delete(&chat).Error; err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "Failed to delete chat"})
+	}
+
+	return c.JSON(http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func PromoteChatMember(c echo.Context) error {
+	userID, err := getUserID(c)
+	if err != nil {
+		return c.JSON(http.StatusUnauthorized, map[string]string{"error": err.Error()})
+	}
+
+	chatID := c.Param("id")
+	targetUserID := c.Param("userId")
+
+	var chat models.Chat
+	if err := database.DB.First(&chat, chatID).Error; err != nil {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "Chat not found"})
+	}
+
+	if chat.OwnerID != userID {
+		return c.JSON(http.StatusForbidden, map[string]string{"error": "Only owner can promote members"})
+	}
+
+	if err := database.DB.Model(&models.ChatMember{}).
+		Where("chat_id = ? AND user_id = ?", chatID, targetUserID).
+		Update("role", "admin").Error; err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "Failed to promote member"})
+	}
+
+	return c.JSON(http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func DemoteChatMember(c echo.Context) error {
+	userID, err := getUserID(c)
+	if err != nil {
+		return c.JSON(http.StatusUnauthorized, map[string]string{"error": err.Error()})
+	}
+
+	chatID := c.Param("id")
+	targetUserID := c.Param("userId")
+
+	var chat models.Chat
+	if err := database.DB.First(&chat, chatID).Error; err != nil {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "Chat not found"})
+	}
+
+	if chat.OwnerID != userID {
+		return c.JSON(http.StatusForbidden, map[string]string{"error": "Only owner can demote members"})
+	}
+
+	var targetID uint
+	fmt.Sscanf(targetUserID, "%d", &targetID)
+	if targetID == chat.OwnerID {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "Cannot demote owner"})
+	}
+
+	if err := database.DB.Model(&models.ChatMember{}).
+		Where("chat_id = ? AND user_id = ?", chatID, targetUserID).
+		Update("role", "member").Error; err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "Failed to demote member"})
+	}
+
+	return c.JSON(http.StatusOK, map[string]string{"status": "ok"})
+}
+
 func MarkChatRead(c echo.Context) error {
 	userID, err := getUserID(c)
 	if err != nil {

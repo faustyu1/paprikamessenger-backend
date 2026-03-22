@@ -23,3 +23,8 @@ func InitSentry() error {
 func FlushSentry() {
 	sentry.Flush(2 * time.Second)
 }
+
+func TestSentry() {
+	sentry.CaptureMessage("Paprika Backend: Sentry подключён успешно")
+	sentry.Flush(2 * time.Second)
+}

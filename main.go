@@ -91,6 +91,7 @@ func main() {
 	// Start Telegram bot polling and notify startup
 	monitoring.StartBotPolling()
 	monitoring.NotifyStartup()
+	monitoring.TestSentry()
 
 	// Initialize Echo instance
 	e := echo.New()
@@ -180,6 +181,13 @@ func main() {
 	protected.GET("/chats", handlers.GetChats)
 	protected.GET("/chats/:id", handlers.GetChat)
 	protected.POST("/chats/:id/members", handlers.AddChatMember)
+	protected.GET("/chats/:id/members", handlers.GetChatMembers)
+	protected.DELETE("/chats/:id/members/:userId", handlers.RemoveChatMember)
+	protected.POST("/chats/:id/members/:userId/promote", handlers.PromoteChatMember)
+	protected.POST("/chats/:id/members/:userId/demote", handlers.DemoteChatMember)
+	protected.POST("/chats/:id/leave", handlers.LeaveChat)
+	protected.PUT("/chats/:id", handlers.UpdateChat)
+	protected.DELETE("/chats/:id", handlers.DeleteChat)
 	protected.POST("/chats/:id/read", handlers.MarkChatRead)
 	protected.POST("/chats/:id/messages", handlers.SendMessage)
 	protected.GET("/chats/:id/messages", handlers.GetChatMessages)
