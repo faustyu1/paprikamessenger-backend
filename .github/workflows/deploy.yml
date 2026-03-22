@@ -24,7 +24,7 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          password: ${{ secrets.GH_PAT }}
 
       - name: Build and push
         uses: docker/build-push-action@v5
@@ -58,20 +58,18 @@ jobs:
           host: ${{ secrets.SERVER_HOST }}
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SERVER_SSH_KEY }}
-          envs: GITHUB_TOKEN,GITHUB_ACTOR,ENV_FILE,SERVER_PASS
+          envs: GH_PAT,GITHUB_ACTOR,ENV_FILE,SERVER_PASS
           script: |
             export PATH=$PATH:/usr/local/bin:/usr/bin
-
             cd ~/paprika
 
-            # Write .env from GitHub Secret
             printf '%s' "$ENV_FILE" > .env
 
-            # Login to ghcr as root (same user that runs docker with sudo)
-            echo "$SERVER_PASS" | sudo -S docker login ghcr.io -u "$GITHUB_ACTOR" -p "$GITHUB_TOKEN"
+            echo "$SERVER_PASS" | sudo -S docker login ghcr.io -u "$GITHUB_ACTOR" -p "$GH_PAT"
             echo "$SERVER_PASS" | sudo -S docker compose pull app
             echo "$SERVER_PASS" | sudo -S docker compose up -d
             echo "$SERVER_PASS" | sudo -S docker image prune -f
         env:
+          GH_PAT: ${{ secrets.GH_PAT }}
           ENV_FILE: ${{ secrets.ENV_FILE }}
           SERVER_PASS: ${{ secrets.SERVER_PASS }}
