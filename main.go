@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"os/signal"
@@ -17,9 +18,11 @@ import (
 	"paprika-backend/internal/logger"
 	"paprika-backend/internal/media"
 	"paprika-backend/internal/middleware"
+	"paprika-backend/internal/monitoring"
 	"paprika-backend/internal/validation"
 	"paprika-backend/migrations"
 
+	sentryecho "github.com/getsentry/sentry-go/echo"
 	"github.com/joho/godotenv"
 	"github.com/labstack/echo/v4"
 	echomiddleware "github.com/labstack/echo/v4/middleware"
@@ -30,13 +33,18 @@ import (
 func main() {
 	// Load environment variables from .env file
 	if err := godotenv.Load(); err != nil {
-		// Log to stdout as logger is not initialized yet
 		os.Stderr.WriteString("Warning: .env file not found, using system environment variables\n")
 	}
 
 	// Initialize Logger
 	logger.Init()
 	defer logger.Sync()
+
+	// Initialize Sentry
+	if err := monitoring.InitSentry(); err != nil {
+		logger.Log.Warn("Sentry initialization failed", zap.Error(err))
+	}
+	defer monitoring.FlushSentry()
 
 	// Validate required environment variables
 	requiredEnvVars := []string{"JWT_SECRET", "DB_HOST", "DB_USER", "DB_PASSWORD", "DB_NAME"}
@@ -83,10 +91,22 @@ func main() {
 	// Initialize Echo instance
 	e := echo.New()
 
+	// Custom error handler — sends 5xx to Telegram
+	e.HTTPErrorHandler = func(err error, c echo.Context) {
+		e.DefaultHTTPErrorHandler(err, c)
+		if he, ok := err.(*echo.HTTPError); ok {
+			if he.Code >= 500 {
+				msg := fmt.Sprintf("%s %s → %d: %v", c.Request().Method, c.Request().URL.Path, he.Code, err)
+				monitoring.SendTelegramError(msg)
+			}
+		}
+	}
+
 	// Global Middleware
 	e.Use(echomiddleware.Logger())
 	e.Use(echomiddleware.Recover())
 	e.Use(middleware.SecurityHeaders)
+	e.Use(sentryecho.New(sentryecho.Options{Repanic: true}))
 
 	// Global IP rate limiter: 100 requests/min per IP
 	globalRateLimiter := middleware.NewIPRateLimiter(rate.Limit(100.0/60.0), 100)
