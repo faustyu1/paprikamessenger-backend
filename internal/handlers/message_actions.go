@@ -86,8 +86,8 @@ func DeleteMessage(c echo.Context) error {
 		return logAndReturnError(c, http.StatusInternalServerError, "Failed to delete message", err, "Failed to delete message")
 	}
 
-	// Broadcast deletion via WebSocket
-	go realtime.GlobalManager.SendToUser(userID, map[string]interface{}{
+	// Broadcast deletion to all chat members
+	go realtime.GlobalManager.BroadcastToChat(message.ChatID, map[string]interface{}{
 		"event":      "message:deleted",
 		"message_id": message.ID,
 		"chat_id":    message.ChatID,

@@ -23,4 +23,13 @@ type Message struct {
 
 	ReplyToMessage    *Message `gorm:"foreignKey:ReplyToMessageID" json:"reply_to_message,omitempty"`
 	ForwardedFromUser *User    `gorm:"foreignKey:ForwardedFromUserID" json:"forwarded_from_user,omitempty"`
+	Reactions         []MessageReaction `gorm:"foreignKey:MessageID" json:"reactions,omitempty"`
+}
+
+type MessageReaction struct {
+	ID        uint   `gorm:"primaryKey" json:"id"`
+	MessageID uint   `json:"message_id"`
+	UserID    uint   `json:"user_id"`
+	Emoji     string `json:"emoji"`
+	CreatedAt int64  `json:"created_at"`
 }

@@ -14,8 +14,9 @@ import (
 )
 
 type SendMessageRequest struct {
-	Content string `json:"content"`
-	Type    string `json:"type"`
+	Content          string `json:"content"`
+	Type             string `json:"type"`
+	ReplyToMessageID *uint  `json:"reply_to_message_id,omitempty"`
 }
 
 func SendMessage(c echo.Context) error {
@@ -70,13 +71,14 @@ func SendMessage(c echo.Context) error {
 	}
 
 	message := models.Message{
-		ChatID:    uint(chatID),
-		SenderID:  userID,
-		Content:   req.Content,
-		Type:      req.Type,
-		Status:    "sent",
-		CreatedAt: time.Now().Unix(),
-		UpdatedAt: time.Now().Unix(),
+		ChatID:           uint(chatID),
+		SenderID:         userID,
+		Content:          req.Content,
+		Type:             req.Type,
+		Status:           "sent",
+		CreatedAt:        time.Now().Unix(),
+		UpdatedAt:        time.Now().Unix(),
+		ReplyToMessageID: req.ReplyToMessageID,
 	}
 
 

@@ -31,6 +31,9 @@ type Chat struct {
 	LastMessagePreview string `json:"last_message_preview"`
 	LastMessageAt      int64  `json:"last_message_at"`
 
+	PinnedMessageID *uint   `json:"pinned_message_id,omitempty"`
+	InviteToken     *string `json:"invite_token,omitempty"`
+
 	Members []User `gorm:"many2many:chat_members;" json:"members,omitempty"`
 }
 

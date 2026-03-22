@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 
+	"paprika-backend/internal/database"
+	"paprika-backend/internal/models"
 	"paprika-backend/internal/realtime"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -90,6 +92,27 @@ func WebSocketHandler(c echo.Context) error {
 			}
 			msg["from_user_id"] = userIDFloat
 			realtime.GlobalManager.SendToUser(uint(targetUserID), msg)
+
+		case "user:typing":
+			chatIDFloat, ok := msg["chat_id"].(float64)
+			if !ok {
+				continue
+			}
+			chatID := uint(chatIDFloat)
+			go func() {
+				var members []models.ChatMember
+				database.DB.Where("chat_id = ?", chatID).Find(&members)
+				payload := map[string]interface{}{
+					"event":   "user:typing",
+					"chat_id": chatIDFloat,
+					"user_id": userIDFloat,
+				}
+				for _, m := range members {
+					if m.UserID != userID {
+						realtime.GlobalManager.SendToUser(m.UserID, payload)
+					}
+				}
+			}()
 
 		default:
 			log.Printf("Unknown event type: %s", eventType)

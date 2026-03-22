@@ -189,6 +189,20 @@ func main() {
 	protected.PUT("/chats/:id", handlers.UpdateChat)
 	protected.DELETE("/chats/:id", handlers.DeleteChat)
 	protected.POST("/chats/:id/read", handlers.MarkChatRead)
+	protected.POST("/chats/:id/pin", handlers.PinMessage)
+	protected.DELETE("/chats/:id/pin", handlers.UnpinMessage)
+	protected.GET("/chats/:id/pinned", handlers.GetPinnedMessage)
+	protected.POST("/chats/:id/invite", handlers.GenerateInviteLink)
+	protected.DELETE("/chats/:id/invite", handlers.RevokeInviteLink)
+
+	// Invite join (public)
+	e.GET("/invite/:token", handlers.GetChatByInvite)
+	protected.POST("/invite/:token/join", handlers.JoinByInvite)
+
+	// Reactions
+	protected.POST("/messages/:id/reactions", handlers.AddReaction)
+	protected.DELETE("/messages/:id/reactions/:emoji", handlers.RemoveReaction)
+	protected.GET("/messages/:id/reactions", handlers.GetReactions)
 	protected.POST("/chats/:id/messages", handlers.SendMessage)
 	protected.GET("/chats/:id/messages", handlers.GetChatMessages)
 
