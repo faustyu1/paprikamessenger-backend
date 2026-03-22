@@ -3,7 +3,7 @@ name: Deploy
 on:
   push:
     branches:
-      - main
+      - master
 
 env:
   IMAGE: ghcr.io/faustyu1/paprikamessenger-backend
