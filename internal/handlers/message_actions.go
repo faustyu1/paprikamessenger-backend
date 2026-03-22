@@ -87,7 +87,7 @@ func DeleteMessage(c echo.Context) error {
 	}
 
 	// Broadcast deletion to all chat members
-	go realtime.GlobalManager.BroadcastToChat(message.ChatID, map[string]interface{}{
+	go realtime.GlobalManager.BroadcastEventToChat(message.ChatID, map[string]interface{}{
 		"event":      "message:deleted",
 		"message_id": message.ID,
 		"chat_id":    message.ChatID,

@@ -130,3 +130,22 @@ func (m *Manager) BroadcastToChat(chatID uint, message models.Message) {
 		zap.Int("recipients", sentCount),
 		zap.Int("total_members", len(members)))
 }
+
+// BroadcastEventToChat sends an arbitrary event payload to all members of a chat
+func (m *Manager) BroadcastEventToChat(chatID uint, event map[string]interface{}) {
+	var members []models.ChatMember
+	database.DB.Where("chat_id = ?", chatID).Find(&members)
+
+	payload, err := json.Marshal(event)
+	if err != nil {
+		return
+	}
+
+	m.lock.RLock()
+	defer m.lock.RUnlock()
+	for _, member := range members {
+		if conn, ok := m.clients[member.UserID]; ok {
+			conn.WriteMessage(websocket.TextMessage, payload)
+		}
+	}
+}

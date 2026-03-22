@@ -1,10 +1,12 @@
 package handlers
 
 import (
+	"fmt"
 	"net/http"
+	"time"
+
 	"paprika-backend/internal/database"
 	"paprika-backend/internal/models"
-	"time"
 
 	"github.com/labstack/echo/v4"
 )
@@ -108,6 +110,9 @@ type ChatResponse struct {
 	OnlineCount  int64 `json:"online_count,omitempty"` // For groups/channels if needed
 	OtherUserID  uint  `json:"other_user_id,omitempty"`
 	UnreadCount  int64 `json:"unread_count"`
+	MuteUntil   int64 `json:"mute_until"`
+	IsArchived  bool  `json:"is_archived"`
+	IsPinned    bool  `json:"is_pinned"`
 }
 
 type AddMemberRequest struct {
@@ -165,14 +170,18 @@ func GetChats(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusUnauthorized, map[string]string{"error": err.Error()})
 	}
-	
+
+	// Archive filter: "true" = archived only, anything else = non-archived
+	archivedParam := c.QueryParam("archived")
+	showArchived := archivedParam == "true"
+
 	var chats []models.Chat
-	// Fetch chats where the user is a member
+	// Fetch chats where the user is a member, filtered by archived state
 	err = database.DB.Distinct("chats.*").
 		Table("chats").
 		Joins("JOIN chat_members ON chat_members.chat_id = chats.id").
-		Where("chat_members.user_id = ?", userID).
-		Order("chats.last_message_at DESC").
+		Where("chat_members.user_id = ? AND chat_members.is_archived = ?", userID, showArchived).
+		Order("chat_members.is_pinned DESC, chats.last_message_at DESC").
 		Find(&chats).Error
 
 	if err != nil {
@@ -268,7 +277,7 @@ func GetChats(c echo.Context) error {
 	// Build response with all pre-fetched data
 	for _, chat := range chats {
 		res := ChatResponse{Chat: chat}
-		
+
 		// Set member count
 		if count, ok := memberCountMap[chat.ID]; ok {
 			res.MembersCount = count
@@ -277,6 +286,13 @@ func GetChats(c echo.Context) error {
 		// Set unread count
 		if count, ok := unreadCountMap[chat.ID]; ok {
 			res.UnreadCount = count
+		}
+
+		// Set chat member preferences
+		if um, ok := userMemberMap[chat.ID]; ok {
+			res.MuteUntil = um.MuteUntil
+			res.IsArchived = um.IsArchived
+			res.IsPinned = um.IsPinned
 		}
 
 		// Handle private chat title
@@ -642,10 +658,56 @@ func MarkChatRead(c echo.Context) error {
 	err = database.DB.Model(&models.ChatMember{}).
 		Where("chat_id = ? AND user_id = ?", chat.ID, userID).
 		Update("last_read_message_id", *chat.LastMessageID).Error
-		
+
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
-	
+
+	return c.JSON(http.StatusOK, map[string]string{"status": "ok"})
+}
+
+type MuteChatRequest struct {
+	MuteUntil int64 `json:"mute_until"`
+}
+
+func MuteChat(c echo.Context) error {
+	userID, err := getUserID(c)
+	if err != nil {
+		return c.JSON(http.StatusUnauthorized, map[string]string{"error": err.Error()})
+	}
+	chatID := c.Param("id")
+	req := new(MuteChatRequest)
+	c.Bind(req)
+	database.DB.Model(&models.ChatMember{}).
+		Where("chat_id = ? AND user_id = ?", chatID, userID).
+		Update("mute_until", req.MuteUntil)
+	return c.JSON(http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func ArchiveChat(c echo.Context) error {
+	userID, err := getUserID(c)
+	if err != nil {
+		return c.JSON(http.StatusUnauthorized, map[string]string{"error": err.Error()})
+	}
+	chatID := c.Param("id")
+	var member models.ChatMember
+	if err := database.DB.Where("chat_id = ? AND user_id = ?", chatID, userID).First(&member).Error; err != nil {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "Not a member"})
+	}
+	database.DB.Model(&member).Update("is_archived", !member.IsArchived)
+	return c.JSON(http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func PinChat(c echo.Context) error {
+	userID, err := getUserID(c)
+	if err != nil {
+		return c.JSON(http.StatusUnauthorized, map[string]string{"error": err.Error()})
+	}
+	chatID := c.Param("id")
+	var member models.ChatMember
+	if err := database.DB.Where("chat_id = ? AND user_id = ?", chatID, userID).First(&member).Error; err != nil {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "Not a member"})
+	}
+	database.DB.Model(&member).Update("is_pinned", !member.IsPinned)
 	return c.JSON(http.StatusOK, map[string]string{"status": "ok"})
 }

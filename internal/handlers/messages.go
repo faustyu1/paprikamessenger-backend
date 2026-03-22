@@ -1,16 +1,17 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
-	
+	"time"
+
 	"paprika-backend/internal/constants"
 	"paprika-backend/internal/database"
 	"paprika-backend/internal/models"
 	"paprika-backend/internal/realtime"
-	
+
 	"github.com/labstack/echo/v4"
-	"time"
 )
 
 type SendMessageRequest struct {
@@ -92,6 +93,27 @@ func SendMessage(c echo.Context) error {
 		return logAndReturnError(c, http.StatusInternalServerError, "Failed to create message", result.Error, "Failed to send message")
 	}
 	
+	// Handle poll creation
+	if req.Type == "poll" {
+		var pollReq struct {
+			Question   string   `json:"question"`
+			Options    []string `json:"options"`
+			IsMultiple bool     `json:"is_multiple"`
+		}
+		if err := json.Unmarshal([]byte(req.Content), &pollReq); err == nil && len(pollReq.Options) >= 2 {
+			poll := models.Poll{
+				MessageID:  message.ID,
+				Question:   pollReq.Question,
+				IsMultiple: pollReq.IsMultiple,
+			}
+			if database.DB.Create(&poll).Error == nil {
+				for _, optText := range pollReq.Options {
+					database.DB.Create(&models.PollOption{PollID: poll.ID, Text: optText})
+				}
+			}
+		}
+	}
+
 	// Update Chat's last message info
 	database.DB.Model(&models.Chat{}).Where("id = ?", chatID).Updates(map[string]interface{}{
 		"last_message_id":      message.ID,
@@ -148,8 +170,24 @@ func GetChatMessages(c echo.Context) error {
 	if result := query.Order("created_at desc").Limit(limit).Offset(offset).Find(&messages); result.Error != nil {
 		return logAndReturnError(c, http.StatusInternalServerError, "Failed to get messages", result.Error, "Failed to get messages")
 	}
-	
+
+	// Enrich poll messages
+	for i := range messages {
+		if messages[i].Type == "poll" {
+			var poll models.Poll
+			if database.DB.Preload("Options").Where("message_id = ?", messages[i].ID).First(&poll).Error == nil {
+				for j := range poll.Options {
+					var vote models.PollVote
+					if database.DB.Where("poll_id = ? AND option_id = ? AND user_id = ?", poll.ID, poll.Options[j].ID, userID).First(&vote).Error == nil {
+						poll.Options[j].IsVotedByMe = true
+					}
+				}
+				messages[i].Poll = &poll
+			}
+		}
+	}
+
 	// Reverse to chronological order if needed, or client handles it
-	
+
 	return c.JSON(http.StatusOK, messages)
 }

@@ -56,5 +56,14 @@ func Login(c echo.Context) error {
 		return c.JSON(http.StatusUnauthorized, map[string]string{"error": "Invalid credentials"})
 	}
 
+	// Record session
+	go func() {
+		if claims, err := auth.ValidateToken(token); err == nil {
+			if idFloat, ok := claims["id"].(float64); ok {
+				RecordSession(c, uint(idFloat), token)
+			}
+		}
+	}()
+
 	return c.JSON(http.StatusOK, map[string]string{"token": token})
 }

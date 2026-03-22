@@ -46,12 +46,12 @@ func PinMessage(c echo.Context) error {
 	var pinnedMsg models.Message
 	database.DB.First(&pinnedMsg, req.MessageID)
 
-	go realtime.GlobalManager.BroadcastToChat(chat.ID, map[string]interface{}{
-		"event":          "message:pinned",
-		"chat_id":        chat.ID,
-		"message_id":     req.MessageID,
+	go realtime.GlobalManager.BroadcastEventToChat(chat.ID, map[string]interface{}{
+		"event":           "message:pinned",
+		"chat_id":         chat.ID,
+		"message_id":      req.MessageID,
 		"message_content": pinnedMsg.Content,
-		"message_type":   pinnedMsg.Type,
+		"message_type":    pinnedMsg.Type,
 	})
 
 	return c.JSON(http.StatusOK, map[string]string{"status": "ok"})
@@ -79,7 +79,7 @@ func UnpinMessage(c echo.Context) error {
 
 	database.DB.Model(&chat).Update("pinned_message_id", nil)
 
-	go realtime.GlobalManager.BroadcastToChat(chat.ID, map[string]interface{}{
+	go realtime.GlobalManager.BroadcastEventToChat(chat.ID, map[string]interface{}{
 		"event":   "message:unpinned",
 		"chat_id": chat.ID,
 	})

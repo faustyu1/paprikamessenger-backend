@@ -38,8 +38,11 @@ type Chat struct {
 }
 
 type ChatMember struct {
-	ChatID uint `gorm:"primaryKey"`
-	UserID uint `gorm:"primaryKey"`
-	Role   string // "admin", "member"
-	LastReadMessageID uint `json:"last_read_message_id"`
+	ChatID            uint   `gorm:"primaryKey"`
+	UserID            uint   `gorm:"primaryKey"`
+	Role              string // "admin", "member"
+	LastReadMessageID uint   `json:"last_read_message_id"`
+	MuteUntil         int64  `json:"mute_until"`
+	IsArchived        bool   `json:"is_archived"`
+	IsPinned          bool   `json:"is_pinned"`
 }

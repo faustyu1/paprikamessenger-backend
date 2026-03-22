@@ -228,6 +228,19 @@ func main() {
 	protected.DELETE("/messages/:id", handlers.DeleteMessage)
 	protected.POST("/messages/:id/forward", handlers.ForwardMessage)
 
+	// Sessions
+	protected.GET("/sessions", handlers.GetSessions)
+	protected.DELETE("/sessions/:id", handlers.DeleteSession)
+
+	// Polls
+	protected.GET("/polls/:id", handlers.GetPoll)
+	protected.POST("/polls/:id/vote", handlers.VotePoll)
+
+	// Chat preferences
+	protected.POST("/chats/:id/mute", handlers.MuteChat)
+	protected.POST("/chats/:id/archive", handlers.ArchiveChat)
+	protected.POST("/chats/:id/pin_chat", handlers.PinChat)
+
 	// Stickers API
 	protected.GET("/stickers/packs", handlers.GetStickerPacks)
 	protected.POST("/stickers/packs", handlers.CreateStickerPack)

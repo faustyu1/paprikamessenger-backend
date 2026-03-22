@@ -25,6 +25,7 @@ type Message struct {
 	ReplyToMessage    *Message `gorm:"foreignKey:ReplyToMessageID" json:"reply_to_message,omitempty"`
 	ForwardedFromUser *User    `gorm:"foreignKey:ForwardedFromUserID" json:"forwarded_from_user,omitempty"`
 	Reactions         []MessageReaction `gorm:"foreignKey:MessageID" json:"reactions,omitempty"`
+	Poll              *Poll    `gorm:"-" json:"poll,omitempty"`
 }
 
 type MessageReaction struct {
