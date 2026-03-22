@@ -7,7 +7,6 @@ on:
 
 env:
   IMAGE: ghcr.io/faustyu1/paprikamessenger-backend
-  DEPLOY_DIR: ~/paprika
 
 jobs:
   build-and-push:
@@ -41,7 +40,19 @@ jobs:
     needs: build-and-push
 
     steps:
-      - name: Deploy to server
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Copy config files to server
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          source: "docker-compose.yml,nginx/,coturn/"
+          target: ~/paprika
+
+      - name: Deploy on server
         uses: appleboy/ssh-action@v1
         with:
           host: ${{ secrets.SERVER_HOST }}
@@ -51,28 +62,15 @@ jobs:
           script: |
             export PATH=$PATH:/usr/local/bin:/usr/bin
 
-            REPO_URL="https://$GITHUB_ACTOR:$GITHUB_TOKEN@github.com/faustyu1/paprikamessenger-backend.git"
-
-            mkdir -p ~/paprika
             cd ~/paprika
-
-            # Init git if needed, then fetch latest
-            if [ ! -d .git ]; then
-              git init
-              git remote add origin "$REPO_URL"
-            else
-              git remote set-url origin "$REPO_URL"
-            fi
-            git fetch origin master
-            git reset --hard origin/master
 
             # Write .env from GitHub Secret
             printf '%s' "$ENV_FILE" > .env
 
-            # Pull new image and restart app
-            echo "$GITHUB_TOKEN" | sudo -S docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-            echo "$SERVER_PASS" | sudo -S sh -c "cd ~/paprika && docker compose pull app"
-            echo "$SERVER_PASS" | sudo -S sh -c "cd ~/paprika && docker compose up -d"
+            # Login to ghcr and pull new image
+            echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+            echo "$SERVER_PASS" | sudo -S docker compose pull app
+            echo "$SERVER_PASS" | sudo -S docker compose up -d
             echo "$SERVER_PASS" | sudo -S docker image prune -f
         env:
           ENV_FILE: ${{ secrets.ENV_FILE }}
