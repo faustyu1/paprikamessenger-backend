@@ -88,6 +88,10 @@ func main() {
 	// Initialize Validator
 	validation.Init()
 
+	// Start Telegram bot polling and notify startup
+	monitoring.StartBotPolling()
+	monitoring.NotifyStartup()
+
 	// Initialize Echo instance
 	e := echo.New()
 
