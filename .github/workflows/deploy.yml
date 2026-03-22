@@ -50,26 +50,29 @@ jobs:
           envs: GITHUB_TOKEN,GITHUB_ACTOR,ENV_FILE,SERVER_PASS
           script: |
             export PATH=$PATH:/usr/local/bin:/usr/bin
-            SUDO="echo $SERVER_PASS | sudo -S"
+
+            REPO_URL="https://$GITHUB_ACTOR:$GITHUB_TOKEN@github.com/faustyu1/paprikamessenger-backend.git"
 
             mkdir -p ~/paprika
             cd ~/paprika
 
-            # Sync repo files using token auth
+            # Init git if needed, then fetch latest
             if [ ! -d .git ]; then
-              git clone https://$GITHUB_ACTOR:$GITHUB_TOKEN@github.com/faustyu1/paprikamessenger-backend.git .
+              git init
+              git remote add origin "$REPO_URL"
             else
-              git remote set-url origin https://$GITHUB_ACTOR:$GITHUB_TOKEN@github.com/faustyu1/paprikamessenger-backend.git
-              git pull origin master
+              git remote set-url origin "$REPO_URL"
             fi
+            git fetch origin master
+            git reset --hard origin/master
 
             # Write .env from GitHub Secret
             printf '%s' "$ENV_FILE" > .env
 
             # Pull new image and restart app
-            echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-            echo "$SERVER_PASS" | sudo -S docker compose pull app
-            echo "$SERVER_PASS" | sudo -S docker compose up -d
+            echo "$GITHUB_TOKEN" | sudo -S docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+            echo "$SERVER_PASS" | sudo -S sh -c "cd ~/paprika && docker compose pull app"
+            echo "$SERVER_PASS" | sudo -S sh -c "cd ~/paprika && docker compose up -d"
             echo "$SERVER_PASS" | sudo -S docker image prune -f
         env:
           ENV_FILE: ${{ secrets.ENV_FILE }}
