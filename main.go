@@ -88,6 +88,13 @@ func main() {
 	// Initialize Validator
 	validation.Init()
 
+	// Background cleanup of expired messages
+	go func() {
+		for range time.NewTicker(10 * time.Minute).C {
+			database.DB.Exec("DELETE FROM messages WHERE expires_at IS NOT NULL AND expires_at <= ?", time.Now().Unix())
+		}
+	}()
+
 	// Start Telegram bot polling and notify startup
 	monitoring.StartBotPolling()
 	monitoring.NotifyStartup()

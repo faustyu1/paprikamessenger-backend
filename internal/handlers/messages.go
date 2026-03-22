@@ -17,6 +17,7 @@ type SendMessageRequest struct {
 	Content          string `json:"content"`
 	Type             string `json:"type"`
 	ReplyToMessageID *uint  `json:"reply_to_message_id,omitempty"`
+	ExpiresAfterSec  *int64 `json:"expires_after_sec,omitempty"`
 }
 
 func SendMessage(c echo.Context) error {
@@ -82,6 +83,11 @@ func SendMessage(c echo.Context) error {
 	}
 
 
+	if req.ExpiresAfterSec != nil && *req.ExpiresAfterSec > 0 {
+		expiresAt := time.Now().Unix() + *req.ExpiresAfterSec
+		message.ExpiresAt = &expiresAt
+	}
+
 	if result := database.DB.Create(&message); result.Error != nil {
 		return logAndReturnError(c, http.StatusInternalServerError, "Failed to create message", result.Error, "Failed to send message")
 	}
@@ -134,7 +140,12 @@ func GetChatMessages(c echo.Context) error {
 		return c.JSON(http.StatusForbidden, map[string]string{"error": "You are not a member of this chat"})
 	}
 	
-	if result := database.DB.Where("chat_id = ?", chatID).Order("created_at desc").Limit(limit).Offset(offset).Find(&messages); result.Error != nil {
+	now := time.Now().Unix()
+	query := database.DB.Where("chat_id = ? AND (expires_at IS NULL OR expires_at > ?)", chatID, now)
+	if q := c.QueryParam("q"); q != "" {
+		query = query.Where("content ILIKE ?", "%"+q+"%")
+	}
+	if result := query.Order("created_at desc").Limit(limit).Offset(offset).Find(&messages); result.Error != nil {
 		return logAndReturnError(c, http.StatusInternalServerError, "Failed to get messages", result.Error, "Failed to get messages")
 	}
 	

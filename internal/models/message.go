@@ -20,6 +20,7 @@ type Message struct {
 	ReplyToMessageID     *uint  `json:"reply_to_message_id,omitempty"`
 	ForwardedFromUserID  *uint  `json:"forwarded_from_user_id,omitempty"`
 	ForwardedFromChatID  *uint  `json:"forwarded_from_chat_id,omitempty"`
+	ExpiresAt            *int64 `json:"expires_at,omitempty"`
 
 	ReplyToMessage    *Message `gorm:"foreignKey:ReplyToMessageID" json:"reply_to_message,omitempty"`
 	ForwardedFromUser *User    `gorm:"foreignKey:ForwardedFromUserID" json:"forwarded_from_user,omitempty"`

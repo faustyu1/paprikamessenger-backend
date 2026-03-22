@@ -100,12 +100,19 @@ func WebSocketHandler(c echo.Context) error {
 			}
 			chatID := uint(chatIDFloat)
 			go func() {
+				var senderUser models.User
+				database.DB.Select("username, first_name").First(&senderUser, userID)
+				displayName := senderUser.Username
+				if senderUser.FirstName != "" {
+					displayName = senderUser.FirstName
+				}
 				var members []models.ChatMember
 				database.DB.Where("chat_id = ?", chatID).Find(&members)
 				payload := map[string]interface{}{
-					"event":   "user:typing",
-					"chat_id": chatIDFloat,
-					"user_id": userIDFloat,
+					"event":    "user:typing",
+					"chat_id":  chatIDFloat,
+					"user_id":  userIDFloat,
+					"username": displayName,
 				}
 				for _, m := range members {
 					if m.UserID != userID {
