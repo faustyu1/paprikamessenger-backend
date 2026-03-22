@@ -54,11 +54,19 @@ func SendMessage(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "Invalid request"})
 	}
 
-	// Verify user is in chat (Skip for prototype or implement check)
-	// Simple check: does chat exist?
+	// Verify chat exists and user is a member
 	var chat models.Chat
 	if err := database.DB.First(&chat, chatID).Error; err != nil {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "Chat not found"})
+	}
+	var member models.ChatMember
+	if err := database.DB.Where("chat_id = ? AND user_id = ?", chatID, userID).First(&member).Error; err != nil {
+		return c.JSON(http.StatusForbidden, map[string]string{"error": "Access denied"})
+	}
+
+	// Validate content length
+	if len(req.Content) == 0 || len(req.Content) > 4096 {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "Message content must be 1–4096 characters"})
 	}
 
 	message := models.Message{

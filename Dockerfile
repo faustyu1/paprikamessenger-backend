@@ -27,7 +27,7 @@ COPY --from=builder /app/main .
 RUN mkdir uploads
 
 # Expose port
-EXPOSE 8080
+EXPOSE 4242
 
 # Command to run
 CMD ["./main"]

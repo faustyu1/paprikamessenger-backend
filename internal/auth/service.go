@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
@@ -16,16 +17,23 @@ import (
 
 var secretKey []byte
 
-// Register creates a new user and returns their token
+// Init must be called at startup with the JWT secret from environment.
+func Init(secret string) {
+	if secret == "" {
+		panic("JWT_SECRET is required and cannot be empty")
+	}
+	secretKey = []byte(secret)
+}
+
 func Register(username, password, publicKey, firstName, lastName string) (string, error) {
 	if firstName == "" {
 		return "", errors.New("first name is required")
 	}
-	if len(password) < 6 {
-		return "", errors.New("password must be at least 6 characters")
+	if err := validatePassword(password); err != nil {
+		return "", err
 	}
-	if len(username) < 3 {
-		return "", errors.New("username must be at least 3 characters")
+	if len(username) < 3 || len(username) > 32 {
+		return "", errors.New("username must be 3–32 characters")
 	}
 	if len(username) > 0 && username[0] >= '0' && username[0] <= '9' {
 		return "", errors.New("username cannot start with a number")
@@ -37,22 +45,20 @@ func Register(username, password, publicKey, firstName, lastName string) (string
 	}
 
 	user := models.User{
-		Username:  strings.ToLower(username), // Force lowercase for consistency
+		Username:  strings.ToLower(username),
 		Password:  string(hashedPassword),
 		PublicKey: publicKey,
 		FirstName: firstName,
 		LastName:  lastName,
 	}
 
-	result := database.DB.Create(&user)
-	if result.Error != nil {
+	if result := database.DB.Create(&user); result.Error != nil {
 		return "", result.Error
 	}
 
 	return generateToken(user.ID, user.Username)
 }
 
-// Login validates user credentials and returns a token
 func Login(username, password string) (string, error) {
 	var user models.User
 	result := database.DB.Where("LOWER(username) = LOWER(?)", username).First(&user)
@@ -60,7 +66,7 @@ func Login(username, password string) (string, error) {
 		if errors.Is(result.Error, gorm.ErrRecordNotFound) {
 			return "", errors.New("invalid credentials")
 		}
-		return "", result.Error
+		return "", errors.New("invalid credentials")
 	}
 
 	if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(password)); err != nil {
@@ -74,9 +80,9 @@ func generateToken(userID uint, username string) (string, error) {
 	claims := jwt.MapClaims{
 		"id":       userID,
 		"username": username,
-		"exp":      time.Now().Add(time.Hour * 72).Unix(),
+		"exp":      time.Now().Add(time.Hour * 24).Unix(),
+		"iat":      time.Now().Unix(),
 	}
-
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	return token.SignedString(secretKey)
 }
@@ -88,14 +94,35 @@ func ValidateToken(tokenString string) (jwt.MapClaims, error) {
 		}
 		return secretKey, nil
 	})
-
 	if err != nil {
 		return nil, err
 	}
-
 	if claims, ok := token.Claims.(jwt.MapClaims); ok && token.Valid {
 		return claims, nil
 	}
-
 	return nil, errors.New("invalid token")
+}
+
+func validatePassword(password string) error {
+	if len(password) < 8 {
+		return errors.New("password must be at least 8 characters")
+	}
+	if len(password) > 128 {
+		return errors.New("password too long")
+	}
+	var hasUpper, hasLower, hasDigit bool
+	for _, ch := range password {
+		switch {
+		case unicode.IsUpper(ch):
+			hasUpper = true
+		case unicode.IsLower(ch):
+			hasLower = true
+		case unicode.IsDigit(ch):
+			hasDigit = true
+		}
+	}
+	if !hasUpper || !hasLower || !hasDigit {
+		return errors.New("password must contain uppercase, lowercase and a digit")
+	}
+	return nil
 }

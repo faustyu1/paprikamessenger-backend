@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"paprika-backend/internal/auth"
 	"paprika-backend/internal/cache"
 	"paprika-backend/internal/database"
 	"paprika-backend/internal/fcm"
@@ -73,6 +74,9 @@ func main() {
 			zap.Error(err))
 	}
 
+	// Initialize Auth (panics if JWT_SECRET is empty)
+	auth.Init(os.Getenv("JWT_SECRET"))
+
 	// Initialize Validator
 	validation.Init()
 
@@ -82,6 +86,11 @@ func main() {
 	// Global Middleware
 	e.Use(echomiddleware.Logger())
 	e.Use(echomiddleware.Recover())
+	e.Use(middleware.SecurityHeaders)
+
+	// Global IP rate limiter: 100 requests/min per IP
+	globalRateLimiter := middleware.NewIPRateLimiter(rate.Limit(100.0/60.0), 100)
+	e.Use(globalRateLimiter.Middleware())
 
 	// Configure CORS
 	allowedOrigins := os.Getenv("ALLOWED_ORIGINS")
@@ -151,6 +160,9 @@ func main() {
 	protected.POST("/chats/:id/messages", handlers.SendMessage)
 	protected.GET("/chats/:id/messages", handlers.GetChatMessages)
 
+	// TURN credentials for WebRTC
+	protected.GET("/turn-credentials", handlers.GetTurnCredentials)
+
 	// Call API (Voice/Video Calls)
 	protected.POST("/calls", handlers.InitiateCall)
 	protected.GET("/calls/history", handlers.GetCallHistory)
@@ -192,7 +204,7 @@ func main() {
 	// Start server
 	port := os.Getenv("PORT")
 	if port == "" {
-		port = "8080"
+		port = "4242"
 	}
 	logger.Log.Info("Starting Paprika Messenger Backend",
 		zap.String("port", port),

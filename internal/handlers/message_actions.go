@@ -114,6 +114,18 @@ func ForwardMessage(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "Invalid request"})
 	}
 
+	// Verify user has access to the original message's chat
+	var sourceMember models.ChatMember
+	if err := database.DB.Where("chat_id = ? AND user_id = ?", originalMessage.ChatID, userID).First(&sourceMember).Error; err != nil {
+		return c.JSON(http.StatusForbidden, map[string]string{"error": "Access denied to source chat"})
+	}
+
+	// Verify user is a member of destination chat
+	var destMember models.ChatMember
+	if err := database.DB.Where("chat_id = ? AND user_id = ?", req.ToChatID, userID).First(&destMember).Error; err != nil {
+		return c.JSON(http.StatusForbidden, map[string]string{"error": "Access denied to destination chat"})
+	}
+
 	// Create forwarded message
 	forwardedMessage := models.Message{
 		ChatID:              req.ToChatID,

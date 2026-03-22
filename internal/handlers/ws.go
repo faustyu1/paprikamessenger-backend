@@ -5,6 +5,8 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
+
 	"paprika-backend/internal/realtime"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -19,21 +21,23 @@ var upgrader = websocket.Upgrader{
 }
 
 func WebSocketHandler(c echo.Context) error {
-	// 1. Authenticate via Query Param "token"
-	tokenString := c.QueryParam("token")
+	// 1. Authenticate: prefer Authorization header, fall back to query param (legacy)
+	var tokenString string
+	authHeader := c.Request().Header.Get("Authorization")
+	if strings.HasPrefix(authHeader, "Bearer ") {
+		tokenString = strings.TrimPrefix(authHeader, "Bearer ")
+	} else {
+		tokenString = c.QueryParam("token")
+	}
+
 	if tokenString == "" {
 		return c.String(http.StatusUnauthorized, "Missing token")
 	}
-	
-	// Get JWT secret from environment
+
 	jwtSecret := os.Getenv("JWT_SECRET")
-	
-	// Simply parse token without validation logic duplication (in real app use middleware)
-	// assuming we trust the token if it parses with our secret (simplified)
 	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
 		return []byte(jwtSecret), nil
 	})
-	
 	if err != nil || !token.Valid {
 		return c.String(http.StatusUnauthorized, "Invalid token")
 	}
@@ -43,7 +47,6 @@ func WebSocketHandler(c echo.Context) error {
 		return c.String(http.StatusUnauthorized, "Invalid claims")
 	}
 
-	// Safely cast the ID (which might be float64 in JSON)
 	userIDFloat, ok := claims["id"].(float64)
 	if !ok {
 		return c.String(http.StatusUnauthorized, "Invalid user ID")
@@ -56,46 +59,36 @@ func WebSocketHandler(c echo.Context) error {
 		return err
 	}
 
-	// 3. Register Client
+	// 3. Register client
 	realtime.GlobalManager.Register(userID, ws)
 	defer realtime.GlobalManager.Unregister(userID)
 
-	// 4. Listen for Messages
+	// 4. Listen for messages
 	for {
-		// Read message
 		_, message, err := ws.ReadMessage()
 		if err != nil {
 			log.Printf("Read error: %v", err)
 			break
 		}
 
-
-		// Handle incoming message
 		var msg map[string]interface{}
 		if err := json.Unmarshal(message, &msg); err != nil {
 			log.Printf("JSON parse error: %v", err)
 			continue
 		}
 
-		// Route based on event type
 		eventType, ok := msg["event"].(string)
 		if !ok {
-			log.Printf("Missing or invalid event type")
 			continue
 		}
 
 		switch eventType {
 		case "call:offer", "call:answer", "call:ice_candidate":
-			// Forward signaling to target user
 			targetUserID, ok := msg["target_user_id"].(float64)
 			if !ok {
-				log.Printf("Missing target_user_id in call signal")
 				continue
 			}
-
-			// Add sender information
 			msg["from_user_id"] = userIDFloat
-
 			realtime.GlobalManager.SendToUser(uint(targetUserID), msg)
 
 		default:
