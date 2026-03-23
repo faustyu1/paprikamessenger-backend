@@ -53,6 +53,9 @@ func Register(username, password, publicKey, firstName, lastName string) (string
 	}
 
 	if result := database.DB.Create(&user); result.Error != nil {
+		if strings.Contains(result.Error.Error(), "users_username_key") || strings.Contains(result.Error.Error(), "duplicate key") {
+			return "", errors.New("пользователь с таким логином уже существует")
+		}
 		return "", result.Error
 	}
 
