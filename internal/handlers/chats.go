@@ -180,7 +180,7 @@ func GetChats(c echo.Context) error {
 	err = database.DB.Distinct("chats.*").
 		Table("chats").
 		Joins("JOIN chat_members ON chat_members.chat_id = chats.id").
-		Where("chat_members.user_id = ? AND chat_members.is_archived = ?", userID, showArchived).
+		Where("chat_members.user_id = ? AND COALESCE(chat_members.is_archived, false) = ?", userID, showArchived).
 		Order("chat_members.is_pinned DESC, chats.last_message_at DESC").
 		Find(&chats).Error
 
