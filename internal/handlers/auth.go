@@ -9,7 +9,7 @@ import (
 )
 
 type RegisterRequest struct {
-	Username  string `json:"username" validate:"required,min=3,max=32,alphanum"`
+	Username  string `json:"username" validate:"required,min=3,max=32,username"`
 	Password  string `json:"password" validate:"required,min=6,max=128"`
 	PublicKey string `json:"public_key" validate:"required"`
 	FirstName string `json:"first_name" validate:"required,max=64"`
