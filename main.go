@@ -140,7 +140,13 @@ func main() {
 
 	// Public Routes (no auth required)
 	e.POST("/register", handlers.Register, authRateLimiter.Middleware())
-	e.POST("/login", handlers.Login, authRateLimiter.Middleware())
+
+	// Passwordless auth
+	e.POST("/auth/challenge", handlers.CreateChallenge, authRateLimiter.Middleware())
+	e.POST("/auth/verify", handlers.VerifyChallenge, authRateLimiter.Middleware())
+	e.POST("/auth/qr/create", handlers.CreateQRSession)
+	e.GET("/auth/qr/status/:id", handlers.PollQRSession)
+	e.GET("/auth/backup/:username", handlers.GetKeyBackup, authRateLimiter.Middleware())
 	e.GET("/", func(c echo.Context) error {
 		return c.String(http.StatusOK, "Paprika Messenger Backend is Running")
 	})
@@ -227,6 +233,10 @@ func main() {
 	protected.PUT("/messages/:id", handlers.EditMessage)
 	protected.DELETE("/messages/:id", handlers.DeleteMessage)
 	protected.POST("/messages/:id/forward", handlers.ForwardMessage)
+
+	// Passwordless auth (protected)
+	protected.POST("/auth/qr/confirm", handlers.ConfirmQRSession)
+	protected.POST("/auth/backup", handlers.SaveKeyBackup)
 
 	// Sessions
 	protected.GET("/sessions", handlers.GetSessions)

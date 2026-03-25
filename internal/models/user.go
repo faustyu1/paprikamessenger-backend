@@ -13,14 +13,17 @@ type User struct {
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
 
 	Username string `gorm:"unique;not null" json:"username"`
-	Password string `json:"-"` // Never return password
 	Bio      string `json:"bio"`
 	Avatar   string `json:"avatar"`
 	FirstName string `json:"first_name"`
 	LastName  string `json:"last_name"`
 
-	// Public Key for E2E Encryption (stored as base64 or hex)
+	// Public Key for E2E Encryption (ed25519, stored as base64)
 	PublicKey string `json:"public_key"`
+
+	// Passwordless: encrypted private key backup (AES-GCM, encrypted by client with PIN-derived key)
+	EncryptedKeyBackup string `gorm:"column:encrypted_key_backup" json:"-"`
+	KeyBackupSalt      string `gorm:"column:key_backup_salt" json:"-"` // PBKDF2 salt, base64
 
 	// Push Notifications
 	FCMToken string `json:"-"` // Do not expose FCM token in API

@@ -176,11 +176,12 @@ func GetChats(c echo.Context) error {
 	showArchived := archivedParam == "true"
 
 	var chats []models.Chat
-	// Fetch chats where the user is a member, filtered by archived state
-	err = database.DB.Distinct("chats.*").
+	// Fetch chats where the user is a member, filtered by archived state.
+	// JOIN with user_id filter guarantees one row per chat (composite PK), so DISTINCT is not needed.
+	err = database.DB.
 		Table("chats").
-		Joins("JOIN chat_members ON chat_members.chat_id = chats.id").
-		Where("chat_members.user_id = ? AND COALESCE(chat_members.is_archived, false) = ?", userID, showArchived).
+		Joins("JOIN chat_members ON chat_members.chat_id = chats.id AND chat_members.user_id = ?", userID).
+		Where("COALESCE(chat_members.is_archived, false) = ?", showArchived).
 		Order("chat_members.is_pinned DESC, chats.last_message_at DESC").
 		Find(&chats).Error
 

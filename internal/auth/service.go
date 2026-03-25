@@ -4,13 +4,9 @@ import (
 	"errors"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/golang-jwt/jwt/v5"
-	"golang.org/x/crypto/bcrypt"
-	"gorm.io/gorm"
 
-	"paprika-backend/internal/constants"
 	"paprika-backend/internal/database"
 	"paprika-backend/internal/models"
 )
@@ -25,12 +21,14 @@ func Init(secret string) {
 	secretKey = []byte(secret)
 }
 
-func Register(username, password, publicKey, firstName, lastName string) (string, error) {
+// Register creates a new user account with an ed25519/ECDSA public key.
+// No password required — authentication is done via challenge-response.
+func Register(username, publicKey, firstName, lastName string) (string, error) {
 	if firstName == "" {
 		return "", errors.New("first name is required")
 	}
-	if err := validatePassword(password); err != nil {
-		return "", err
+	if publicKey == "" {
+		return "", errors.New("public_key is required")
 	}
 	if len(username) < 3 || len(username) > 32 {
 		return "", errors.New("username must be 3–32 characters")
@@ -39,14 +37,8 @@ func Register(username, password, publicKey, firstName, lastName string) (string
 		return "", errors.New("username cannot start with a number")
 	}
 
-	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(password), constants.BcryptCost)
-	if err != nil {
-		return "", err
-	}
-
 	user := models.User{
 		Username:  strings.ToLower(username),
-		Password:  string(hashedPassword),
 		PublicKey: publicKey,
 		FirstName: firstName,
 		LastName:  lastName,
@@ -62,21 +54,9 @@ func Register(username, password, publicKey, firstName, lastName string) (string
 	return generateToken(user.ID, user.Username)
 }
 
-func Login(username, password string) (string, error) {
-	var user models.User
-	result := database.DB.Where("LOWER(username) = LOWER(?)", username).First(&user)
-	if result.Error != nil {
-		if errors.Is(result.Error, gorm.ErrRecordNotFound) {
-			return "", errors.New("invalid credentials")
-		}
-		return "", errors.New("invalid credentials")
-	}
-
-	if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(password)); err != nil {
-		return "", errors.New("invalid credentials")
-	}
-
-	return generateToken(user.ID, user.Username)
+// GenerateTokenFor is a public wrapper used in tests and internal tools.
+func GenerateTokenFor(userID uint, username string) (string, error) {
+	return generateToken(userID, username)
 }
 
 func generateToken(userID uint, username string) (string, error) {
@@ -106,26 +86,3 @@ func ValidateToken(tokenString string) (jwt.MapClaims, error) {
 	return nil, errors.New("invalid token")
 }
 
-func validatePassword(password string) error {
-	if len(password) < 8 {
-		return errors.New("password must be at least 8 characters")
-	}
-	if len(password) > 128 {
-		return errors.New("password too long")
-	}
-	var hasUpper, hasLower, hasDigit bool
-	for _, ch := range password {
-		switch {
-		case unicode.IsUpper(ch):
-			hasUpper = true
-		case unicode.IsLower(ch):
-			hasLower = true
-		case unicode.IsDigit(ch):
-			hasDigit = true
-		}
-	}
-	if !hasUpper || !hasLower || !hasDigit {
-		return errors.New("password must contain uppercase, lowercase and a digit")
-	}
-	return nil
-}
