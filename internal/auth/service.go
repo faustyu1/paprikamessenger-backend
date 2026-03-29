@@ -21,9 +21,24 @@ func Init(secret string) {
 	secretKey = []byte(secret)
 }
 
-// Register creates a new user account with an ed25519/ECDSA public key.
-// No password required — authentication is done via challenge-response.
-func Register(username, publicKey, firstName, lastName string) (string, error) {
+const (
+	// MaxRegistrationsPerDayPerIP limits account creation per IP address.
+	MaxRegistrationsPerDayPerIP = 3
+	// ErrUsernameTaken is a sentinel so the HTTP handler can return 409.
+	ErrUsernameTaken = registrationError("этот логин уже занят — выберите другой")
+	// ErrPublicKeyTaken is returned when the same device key is already registered.
+	ErrPublicKeyTaken = registrationError("это устройство уже зарегистрировано")
+	// ErrIPLimitExceeded is returned when too many accounts are registered from one IP.
+	ErrIPLimitExceeded = registrationError("слишком много аккаунтов создано с этого IP — попробуйте завтра")
+)
+
+type registrationError string
+
+func (e registrationError) Error() string { return string(e) }
+
+// Register creates a new user account with an ECDSA public key.
+// ip is the client IP for daily abuse tracking (pass "" to skip the check, e.g. in tests).
+func Register(username, publicKey, firstName, lastName, ip string) (string, error) {
 	if firstName == "" {
 		return "", errors.New("first name is required")
 	}
@@ -37,6 +52,18 @@ func Register(username, publicKey, firstName, lastName string) (string, error) {
 		return "", errors.New("username cannot start with a number")
 	}
 
+	// Daily IP limit
+	if ip != "" {
+		var count int64
+		since := time.Now().Add(-24 * time.Hour).Unix()
+		database.DB.Model(&models.RegistrationLog{}).
+			Where("ip = ? AND created_at >= ?", ip, since).
+			Count(&count)
+		if count >= MaxRegistrationsPerDayPerIP {
+			return "", ErrIPLimitExceeded
+		}
+	}
+
 	user := models.User{
 		Username:  strings.ToLower(username),
 		PublicKey: publicKey,
@@ -45,10 +72,19 @@ func Register(username, publicKey, firstName, lastName string) (string, error) {
 	}
 
 	if result := database.DB.Create(&user); result.Error != nil {
-		if strings.Contains(result.Error.Error(), "users_username_key") || strings.Contains(result.Error.Error(), "duplicate key") {
-			return "", errors.New("пользователь с таким логином уже существует")
+		errStr := result.Error.Error()
+		if strings.Contains(errStr, "users_username_key") || strings.Contains(errStr, "users_username") {
+			return "", ErrUsernameTaken
+		}
+		if strings.Contains(errStr, "users_public_key_key") || strings.Contains(errStr, "users_public_key") {
+			return "", ErrPublicKeyTaken
 		}
 		return "", result.Error
+	}
+
+	// Log successful registration for IP tracking
+	if ip != "" {
+		database.DB.Create(&models.RegistrationLog{IP: ip, CreatedAt: time.Now().Unix()})
 	}
 
 	return generateToken(user.ID, user.Username)
@@ -63,7 +99,7 @@ func generateToken(userID uint, username string) (string, error) {
 	claims := jwt.MapClaims{
 		"id":       userID,
 		"username": username,
-		"exp":      time.Now().Add(time.Hour * 24).Unix(),
+		"exp":      time.Now().Add(time.Hour * 24 * 30).Unix(), // 30 days
 		"iat":      time.Now().Unix(),
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
