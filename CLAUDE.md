@@ -1,7 +1,7 @@
 # Paprika Messenger — Backend
 
 Go 1.24 REST + WebSocket сервер для мессенджера. Фреймворк: Echo v4.
-
+tsst
 ## Stack
 
 - **Framework**: Echo v4.13
