@@ -21,12 +21,25 @@ const (
 	qrSessionTTL = 5 * time.Minute
 )
 
+// ErrInvalidCredentials is returned for all auth failures to prevent username enumeration.
+var ErrInvalidCredentials = errors.New("неверный логин или подпись")
+
 // CreateChallenge generates a one-time challenge for the given user.
+// If the user does not exist we still return a dummy challenge — this prevents
+// username enumeration (attacker cannot distinguish "no such user" from "wrong sig").
 // Returns (challengeID, challengeHex, error).
 func CreateChallenge(username string) (string, string, error) {
 	var user models.User
 	if err := database.DB.Where("LOWER(username) = LOWER(?)", username).First(&user).Error; err != nil {
-		return "", "", errors.New("user not found")
+		// Return a fake challenge — verify will always fail, but attacker can't enumerate
+		raw := make([]byte, 32)
+		rand.Read(raw) //nolint:errcheck
+		return uuid.NewString(), hex.EncodeToString(raw), nil
+	}
+	if user.IsBanned {
+		raw := make([]byte, 32)
+		rand.Read(raw) //nolint:errcheck
+		return uuid.NewString(), hex.EncodeToString(raw), nil
 	}
 
 	// Clean up expired challenges for this user
@@ -68,22 +81,25 @@ func VerifyChallenge(challengeID, signatureB64 string) (string, error) {
 
 	var user models.User
 	if err := database.DB.First(&user, ch.UserID).Error; err != nil {
-		return "", errors.New("user not found")
+		return "", ErrInvalidCredentials
+	}
+	if user.IsBanned {
+		return "", errors.New("аккаунт заблокирован")
 	}
 
 	pubKey, err := decodePublicKey(user.PublicKey)
 	if err != nil {
-		return "", errors.New("invalid public key stored for user")
+		return "", ErrInvalidCredentials
 	}
 
 	sig, err := base64.StdEncoding.DecodeString(signatureB64)
 	if err != nil {
-		return "", errors.New("invalid signature encoding")
+		return "", ErrInvalidCredentials
 	}
 
 	challengeBytes, _ := hex.DecodeString(ch.Challenge)
 	if !verifyECDSA(pubKey, challengeBytes, sig) {
-		return "", errors.New("invalid signature")
+		return "", ErrInvalidCredentials
 	}
 
 	// Mark challenge as used

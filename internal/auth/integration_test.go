@@ -67,7 +67,7 @@ func TestRegister_Success(t *testing.T) {
 	truncateUsers(t, db)
 	auth.Init(authTestJWTSecret)
 
-	token, err := auth.Register("reguser1", "testpubkey", "First", "Last")
+	token, err := auth.Register("reguser1", "testpubkey", "First", "Last", "")
 	if err != nil {
 		t.Fatalf("Register: unexpected error: %v", err)
 	}
@@ -81,11 +81,11 @@ func TestRegister_DuplicateUsername(t *testing.T) {
 	truncateUsers(t, db)
 	auth.Init(authTestJWTSecret)
 
-	_, err := auth.Register("dupuser", "pk", "First", "Last")
+	_, err := auth.Register("dupuser", "pk", "First", "Last", "")
 	if err != nil {
 		t.Fatalf("first Register: %v", err)
 	}
-	_, err = auth.Register("dupuser", "pk2", "First2", "")
+	_, err = auth.Register("dupuser", "pk2", "First2", "", "")
 	if err == nil {
 		t.Error("expected error on duplicate username, got nil")
 	}
@@ -96,7 +96,7 @@ func TestRegister_EmptyFirstName(t *testing.T) {
 	truncateUsers(t, db)
 	auth.Init(authTestJWTSecret)
 
-	_, err := auth.Register("nonameusr", "pk", "", "Last")
+	_, err := auth.Register("nonameusr", "pk", "", "Last", "")
 	if err == nil {
 		t.Error("expected error for empty first_name, got nil")
 	}
@@ -107,7 +107,7 @@ func TestRegister_MissingPublicKey(t *testing.T) {
 	truncateUsers(t, db)
 	auth.Init(authTestJWTSecret)
 
-	_, err := auth.Register("nopkuser", "", "First", "")
+	_, err := auth.Register("nopkuser", "", "First", "", "")
 	if err == nil {
 		t.Error("expected error for empty public_key, got nil")
 	}
@@ -118,7 +118,7 @@ func TestRegister_ShortUsername(t *testing.T) {
 	truncateUsers(t, db)
 	auth.Init(authTestJWTSecret)
 
-	_, err := auth.Register("ab", "pk", "First", "")
+	_, err := auth.Register("ab", "pk", "First", "", "")
 	if err == nil {
 		t.Error("expected error for short username, got nil")
 	}
@@ -129,7 +129,7 @@ func TestRegister_UsernameStartsWithDigit(t *testing.T) {
 	truncateUsers(t, db)
 	auth.Init(authTestJWTSecret)
 
-	_, err := auth.Register("1badname", "pk", "First", "")
+	_, err := auth.Register("1badname", "pk", "First", "", "")
 	if err == nil {
 		t.Error("expected error for username starting with digit, got nil")
 	}

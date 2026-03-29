@@ -1,5 +1,12 @@
 package models
 
+// RegistrationLog tracks registration attempts per IP for daily abuse prevention.
+type RegistrationLog struct {
+	ID        int64  `gorm:"primaryKey;autoIncrement"`
+	IP        string `gorm:"index;not null"`
+	CreatedAt int64  `gorm:"not null"`
+}
+
 // AuthChallenge stores a one-time challenge for passwordless login.
 // Expires after 5 minutes; deleted after use.
 type AuthChallenge struct {

@@ -58,6 +58,7 @@ func SetupTestDB(t testing.TB) *gorm.DB {
 		&models.UserSession{},
 		&models.AuthChallenge{},
 		&models.QRSession{},
+		&models.RegistrationLog{},
 	)
 	if err != nil {
 		t.Fatalf("AutoMigrate failed: %v", err)
