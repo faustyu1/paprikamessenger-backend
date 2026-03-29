@@ -47,6 +47,7 @@ func userToPublicProfile(user models.User) map[string]interface{} {
 		"public_key": user.PublicKey,
 		"is_online":  user.IsOnline,
 		"last_seen":  user.LastSeen,
+		"birthday":   user.Birthday,
 	}
 }
 

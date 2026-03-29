@@ -94,6 +94,7 @@ type UpdateProfileRequest struct {
 	FirstName string `json:"first_name" validate:"omitempty,max=64"`
 	LastName  string `json:"last_name" validate:"omitempty,max=64"`
 	Bio       string `json:"bio" validate:"max=500"`
+	Birthday  string `json:"birthday" validate:"omitempty,max=10"` // format: "YYYY-MM-DD" or ""
 }
 
 func UpdateProfile(c echo.Context) error {
@@ -127,7 +128,8 @@ func UpdateProfile(c echo.Context) error {
 	if req.LastName != "" {
 		user.LastName = req.LastName
 	}
-	user.Bio = req.Bio // Allow clearing bio
+	user.Bio = req.Bio         // Allow clearing bio
+	user.Birthday = req.Birthday // Allow clearing birthday
 
 	if err := database.DB.Save(&user).Error; err != nil {
 		return logAndReturnError(c, http.StatusInternalServerError, "Failed to update user", err, "Failed to update profile")

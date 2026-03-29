@@ -13,6 +13,7 @@ type User struct {
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
 
 	Username string `gorm:"unique;not null" json:"username"`
+	IsBanned bool   `gorm:"not null;default:false" json:"-"`
 	Bio      string `json:"bio"`
 	Avatar   string `json:"avatar"`
 	FirstName string `json:"first_name"`
@@ -32,4 +33,7 @@ type User struct {
 	// Presence
 	IsOnline bool  `json:"is_online"`
 	LastSeen int64 `json:"last_seen"` // Unix timestamp
+
+	// Profile extras
+	Birthday string `gorm:"not null;default:''" json:"birthday"` // format: "YYYY-MM-DD", empty = not set
 }
