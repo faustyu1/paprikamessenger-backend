@@ -180,6 +180,10 @@ func main() {
 
 	// User API
 	protected.GET("/users/search", handlers.SearchUsers)
+	// Contacts API
+	protected.GET("/contacts", handlers.GetContacts)
+	protected.POST("/contacts", handlers.AddContact)
+	protected.DELETE("/contacts/:id", handlers.DeleteContact)
 	protected.GET("/users/:id", handlers.GetUserProfile)
 	protected.GET("/me", handlers.GetMyProfile)
 	protected.POST("/me/profile", handlers.UpdateProfile)
