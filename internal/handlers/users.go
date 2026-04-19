@@ -15,7 +15,6 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
-
 // SearchUsers allows finding users by username (public profile)
 func SearchUsers(c echo.Context) error {
 	query := c.QueryParam("q")
@@ -44,44 +43,32 @@ func GetMyProfile(c echo.Context) error {
 		return c.JSON(http.StatusUnauthorized, map[string]string{"error": err.Error()})
 	}
 
-	// Try cache first
-	cacheKey := fmt.Sprintf("user:profile:%d", userID)
-	var cachedProfile map[string]interface{}
-	if err := cache.Get(cacheKey, &cachedProfile); err == nil {
-		return c.JSON(http.StatusOK, cachedProfile)
-	}
-
-	var user models.User
-	if err := database.DB.First(&user, userID).Error; err != nil {
+	profile, err := fetchMyProfile(userID)
+	if err != nil {
 		return logAndReturnError(c, http.StatusNotFound, "User not found", err, "User not found")
 	}
-
-	profile := userToPublicProfile(user)
-	
-	// Cache for 5 minutes
-	cache.Set(cacheKey, profile, 5*time.Minute)
-
+	c.Response().Header().Set(echo.HeaderCacheControl, "private, max-age=60")
 	return c.JSON(http.StatusOK, profile)
 }
 
 // GetUserProfile - Get another user's public profile
 func GetUserProfile(c echo.Context) error {
 	idParam := c.Param("id")
-	
+
 	// Try cache first
 	cacheKey := fmt.Sprintf("user:profile:%s", idParam)
 	var cachedProfile map[string]interface{}
 	if err := cache.Get(cacheKey, &cachedProfile); err == nil {
 		return c.JSON(http.StatusOK, cachedProfile)
 	}
-	
+
 	var user models.User
 	if err := database.DB.First(&user, idParam).Error; err != nil {
 		return logAndReturnError(c, http.StatusNotFound, "User not found", err, "User not found")
 	}
 
 	profile := userToPublicProfile(user)
-	
+
 	// Cache for 5 minutes
 	cache.Set(cacheKey, profile, 5*time.Minute)
 
@@ -128,7 +115,7 @@ func UpdateProfile(c echo.Context) error {
 	if req.LastName != "" {
 		user.LastName = req.LastName
 	}
-	user.Bio = req.Bio         // Allow clearing bio
+	user.Bio = req.Bio           // Allow clearing bio
 	user.Birthday = req.Birthday // Allow clearing birthday
 
 	if err := database.DB.Save(&user).Error; err != nil {
@@ -136,7 +123,7 @@ func UpdateProfile(c echo.Context) error {
 	}
 
 	// Invalidate cache
-	cache.Delete(fmt.Sprintf("user:profile:%d", userID))
+	cache.Delete(profileCacheKey(userID))
 
 	return c.JSON(http.StatusOK, userToPublicProfile(user))
 }
@@ -171,7 +158,11 @@ func UploadAvatar(c echo.Context) error {
 	}
 
 	// Invalidate cache
-	cache.Delete(fmt.Sprintf("user:profile:%d", userID))
+	cache.Delete(profileCacheKey(userID))
 
 	return c.JSON(http.StatusOK, userToPublicProfile(user))
+}
+
+func profileCacheKey(userID uint) string {
+	return fmt.Sprintf("user:profile:%d", userID)
 }

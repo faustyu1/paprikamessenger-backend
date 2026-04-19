@@ -32,9 +32,9 @@ func CreateChat(c echo.Context) error {
 	// 1. If Private Chat, check if it already exists between these two users
 	if req.Type == models.ChatTypePrivate && req.RecipientID != nil {
 		recipientID := *req.RecipientID
-		
+
 		var existingChat models.Chat
-		
+
 		if recipientID == userID {
 			// Self Chat: Find private chat where current user is the only member
 			err := database.DB.
@@ -43,7 +43,7 @@ func CreateChat(c echo.Context) error {
 				Group("chats.id").
 				Having("COUNT(cm.user_id) = 1").
 				First(&existingChat).Error
-			
+
 			if err == nil {
 				existingChat.Title = "Saved Messages"
 				return c.JSON(http.StatusOK, existingChat)
@@ -59,7 +59,7 @@ func CreateChat(c echo.Context) error {
 				Group("chats.id").
 				Having("COUNT(DISTINCT cm1.user_id) = 1 AND COUNT(DISTINCT cm2.user_id) = 1").
 				Pluck("chats.id", &chatID).Error
-			
+
 			if err == nil && chatID != 0 {
 				if err := database.DB.First(&existingChat, chatID).Error; err == nil {
 					return c.JSON(http.StatusOK, existingChat)
@@ -69,18 +69,18 @@ func CreateChat(c echo.Context) error {
 	}
 
 	chat := models.Chat{
-		Type:        req.Type,
-		Title:       req.Title, // User provided title (often recipient name)
-		Description: req.Description,
-		OwnerID:     userID,
-		CreatedAt:   time.Now().Unix(),
+		Type:          req.Type,
+		Title:         req.Title, // User provided title (often recipient name)
+		Description:   req.Description,
+		OwnerID:       userID,
+		CreatedAt:     time.Now().Unix(),
 		LastMessageAt: time.Now().Unix(), // Ensure it shows up at top initially
 	}
 
 	if result := database.DB.Create(&chat); result.Error != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": result.Error.Error()})
 	}
-	
+
 	// Add Members
 	// 1. Owner
 	if err := database.DB.Create(&models.ChatMember{ChatID: chat.ID, UserID: userID, Role: "admin"}).Error; err != nil {
@@ -92,7 +92,7 @@ func CreateChat(c echo.Context) error {
 		// Only add if NOT self (avoid duplicate member rule if handled by DB unique constraint, though our manual check below handles logic)
 		if *req.RecipientID != userID {
 			if err := database.DB.Create(&models.ChatMember{ChatID: chat.ID, UserID: *req.RecipientID, Role: "member"}).Error; err != nil {
-				// Log error but maybe don't fail the whole chat creation? Or fail it. 
+				// Log error but maybe don't fail the whole chat creation? Or fail it.
 				// For data integrity, better to fail or at least log.
 				// For now, let's just log/return error for better debugging.
 				return c.JSON(http.StatusInternalServerError, map[string]string{"error": "Failed to add recipient: " + err.Error()})
@@ -110,9 +110,9 @@ type ChatResponse struct {
 	OnlineCount  int64 `json:"online_count,omitempty"` // For groups/channels if needed
 	OtherUserID  uint  `json:"other_user_id,omitempty"`
 	UnreadCount  int64 `json:"unread_count"`
-	MuteUntil   int64 `json:"mute_until"`
-	IsArchived  bool  `json:"is_archived"`
-	IsPinned    bool  `json:"is_pinned"`
+	MuteUntil    int64 `json:"mute_until"`
+	IsArchived   bool  `json:"is_archived"`
+	IsPinned     bool  `json:"is_pinned"`
 }
 
 type AddMemberRequest struct {
@@ -175,10 +175,20 @@ func GetChats(c echo.Context) error {
 	archivedParam := c.QueryParam("archived")
 	showArchived := archivedParam == "true"
 
+	response, err := listChatsForUser(userID, showArchived)
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	}
+
+	c.Response().Header().Set(echo.HeaderCacheControl, "private, max-age=15")
+	return c.JSON(http.StatusOK, response)
+}
+
+func listChatsForUser(userID uint, showArchived bool) ([]ChatResponse, error) {
 	var chats []models.Chat
 	// Fetch chats where the user is a member, filtered by archived state.
 	// JOIN with user_id filter guarantees one row per chat (composite PK), so DISTINCT is not needed.
-	err = database.DB.
+	err := database.DB.
 		Table("chats").
 		Joins("JOIN chat_members ON chat_members.chat_id = chats.id AND chat_members.user_id = ?", userID).
 		Where("COALESCE(chat_members.is_archived, false) = ?", showArchived).
@@ -186,7 +196,7 @@ func GetChats(c echo.Context) error {
 		Find(&chats).Error
 
 	if err != nil {
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return nil, err
 	}
 
 	var response []ChatResponse
@@ -208,7 +218,7 @@ func GetChats(c echo.Context) error {
 		Where("chat_id IN ?", chatIDs).
 		Group("chat_id").
 		Scan(&memberCounts)
-	
+
 	memberCountMap := make(map[uint]int64)
 	for _, mc := range memberCounts {
 		memberCountMap[mc.ChatID] = mc.Count
@@ -217,7 +227,7 @@ func GetChats(c echo.Context) error {
 	// Batch fetch current user's chat members (for last_read_message_id)
 	var userMembers []models.ChatMember
 	database.DB.Where("chat_id IN ? AND user_id = ?", chatIDs, userID).Find(&userMembers)
-	
+
 	userMemberMap := make(map[uint]models.ChatMember)
 	for _, um := range userMembers {
 		userMemberMap[um.ChatID] = um
@@ -228,7 +238,7 @@ func GetChats(c echo.Context) error {
 		ChatID uint
 		Count  int64
 	}
-	
+
 	// Build unread count query - need to check messages after last_read_message_id for each chat
 	unreadCountMap := make(map[uint]int64)
 	for chatID, member := range userMemberMap {
@@ -251,7 +261,7 @@ func GetChats(c echo.Context) error {
 	if len(privateChatIDs) > 0 {
 		database.DB.Where("chat_id IN ? AND user_id != ?", privateChatIDs, userID).Find(&otherMembers)
 	}
-	
+
 	otherMemberMap := make(map[uint]models.ChatMember)
 	for _, om := range otherMembers {
 		if _, exists := otherMemberMap[om.ChatID]; !exists {
@@ -264,12 +274,12 @@ func GetChats(c echo.Context) error {
 	for _, om := range otherMembers {
 		otherUserIDs = append(otherUserIDs, om.UserID)
 	}
-	
+
 	var otherUsers []models.User
 	if len(otherUserIDs) > 0 {
 		database.DB.Where("id IN ?", otherUserIDs).Find(&otherUsers)
 	}
-	
+
 	otherUserMap := make(map[uint]models.User)
 	for _, u := range otherUsers {
 		otherUserMap[u.ID] = u
@@ -312,11 +322,11 @@ func GetChats(c echo.Context) error {
 				res.Chat.Title = "Saved Messages"
 			}
 		}
-		
+
 		response = append(response, res)
 	}
-	
-	return c.JSON(http.StatusOK, response)
+
+	return response, nil
 }
 
 func GetChat(c echo.Context) error {
@@ -324,10 +334,10 @@ func GetChat(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusUnauthorized, map[string]string{"error": err.Error()})
 	}
-	
+
 	chatID := c.Param("id")
 	var chat models.Chat
-	
+
 	// 1. Find Chat first
 	if err := database.DB.First(&chat, chatID).Error; err != nil {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "Chat not found"})
@@ -338,7 +348,7 @@ func GetChat(c echo.Context) error {
 	if err := database.DB.Where("chat_id = ? AND user_id = ?", chat.ID, userID).First(&member).Error; err != nil {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "Desc not found or access denied"})
 	}
-	
+
 	res := ChatResponse{Chat: chat}
 
 	// Count Members
@@ -357,7 +367,7 @@ func GetChat(c echo.Context) error {
 	if chat.Type == models.ChatTypePrivate {
 		var otherMembers []models.ChatMember
 		database.DB.Where("chat_id = ? AND user_id != ?", chat.ID, userID).Limit(1).Find(&otherMembers)
-		
+
 		if len(otherMembers) > 0 {
 			otherMember := otherMembers[0]
 			var otherUser models.User
@@ -374,7 +384,7 @@ func GetChat(c echo.Context) error {
 			res.Chat.Title = "Saved Messages"
 		}
 	}
-	
+
 	return c.JSON(http.StatusOK, res)
 }
 
@@ -641,20 +651,20 @@ func MarkChatRead(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusUnauthorized, map[string]string{"error": err.Error()})
 	}
-	
+
 	chatID := c.Param("id")
-	
+
 	// Get Last Message ID of Chat
 	var chat models.Chat
 	result := database.DB.First(&chat, chatID)
 	if result.Error != nil {
 		return c.JSON(http.StatusNotFound, map[string]string{"error": "Chat not found"})
 	}
-	
+
 	if chat.LastMessageID == nil {
 		return c.JSON(http.StatusOK, map[string]string{"status": "ok"}) // Nothing to read
 	}
-	
+
 	// Update Member's LastReadMessageID to Chat's LastMessageID
 	err = database.DB.Model(&models.ChatMember{}).
 		Where("chat_id = ? AND user_id = ?", chat.ID, userID).

@@ -46,13 +46,10 @@ func CreateStory(c echo.Context) error {
 }
 
 func GetStories(c echo.Context) error {
-	var stories []models.Story
-	
-	// Get active stories with user info
-	result := database.DB.Preload("User").Where("expires_at > ?", time.Now().Unix()).Find(&stories)
-	if result.Error != nil {
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": result.Error.Error()})
+	stories, err := listActiveStories()
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
-
+	c.Response().Header().Set(echo.HeaderCacheControl, "private, max-age=15")
 	return c.JSON(http.StatusOK, stories)
 }

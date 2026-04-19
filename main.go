@@ -57,7 +57,7 @@ func main() {
 
 	// Initialize Database
 	database.Connect()
-	
+
 	// Run Database Migrations
 	sqlDB, err := database.DB.DB()
 	if err != nil {
@@ -105,7 +105,29 @@ func main() {
 
 	// Custom error handler — sends 5xx to Telegram
 	e.HTTPErrorHandler = func(err error, c echo.Context) {
-		e.DefaultHTTPErrorHandler(err, c)
+		if c.Response().Committed {
+			return
+		}
+
+		code := http.StatusInternalServerError
+		message := "internal server error"
+		if he, ok := err.(*echo.HTTPError); ok {
+			code = he.Code
+			if code < 500 {
+				switch msg := he.Message.(type) {
+				case string:
+					message = msg
+				default:
+					message = fmt.Sprint(msg)
+				}
+			}
+		}
+
+		_ = c.JSON(code, map[string]interface{}{
+			"error":      message,
+			"request_id": c.Response().Header().Get(echo.HeaderXRequestID),
+		})
+
 		if he, ok := err.(*echo.HTTPError); ok {
 			if he.Code >= 500 {
 				msg := fmt.Sprintf("%s %s → %d: %v", c.Request().Method, c.Request().URL.Path, he.Code, err)
@@ -115,6 +137,7 @@ func main() {
 	}
 
 	// Global Middleware
+	e.Use(echomiddleware.RequestID())
 	e.Use(echomiddleware.Logger())
 	e.Use(echomiddleware.Recover())
 	e.Use(middleware.SecurityHeaders)
@@ -139,14 +162,15 @@ func main() {
 	authRateLimiter := middleware.NewRateLimiter(rate.Limit(5.0/60.0), 5)
 
 	// Public Routes (no auth required)
-	e.POST("/register", handlers.Register, authRateLimiter.Middleware())
+	publicV1 := e.Group("/api/v1")
+	publicV1.POST("/register", handlers.V1Register, authRateLimiter.Middleware())
 
 	// Passwordless auth
-	e.POST("/auth/challenge", handlers.CreateChallenge, authRateLimiter.Middleware())
-	e.POST("/auth/verify", handlers.VerifyChallenge, authRateLimiter.Middleware())
-	e.POST("/auth/qr/create", handlers.CreateQRSession)
-	e.GET("/auth/qr/status/:id", handlers.PollQRSession)
-	e.GET("/auth/backup/:username", handlers.GetKeyBackup, authRateLimiter.Middleware())
+	publicV1.POST("/auth/challenge", handlers.V1CreateChallenge, authRateLimiter.Middleware())
+	publicV1.POST("/auth/verify", handlers.V1VerifyChallenge, authRateLimiter.Middleware())
+	publicV1.POST("/auth/qr/create", handlers.V1CreateQRSession)
+	publicV1.GET("/auth/qr/status/:id", handlers.V1PollQRSession)
+	publicV1.GET("/auth/backup/:username", handlers.V1GetKeyBackup, authRateLimiter.Middleware())
 	e.GET("/", func(c echo.Context) error {
 		return c.String(http.StatusOK, "Paprika Messenger Backend is Running")
 	})
@@ -155,117 +179,107 @@ func main() {
 	})
 
 	// Bot Webhooks (public but should validate token in handler)
-	e.POST("/bot/:token/webhook", handlers.BotWebhook)
+	publicV1.POST("/bot/:token/webhook", handlers.BotWebhook)
 
 	// Public media endpoint
 	e.GET("/media/:filename", handlers.GetMedia)
+	publicV1.GET("/media/:filename", handlers.GetMedia)
 
 	// Protected Routes (require authentication)
-	protected := e.Group("")
-	protected.Use(middleware.RequireAuth)
+	apiV1 := e.Group("/api/v1")
+	apiV1.Use(middleware.RequireAuth)
 
-	// WebSocket
-	e.GET("/ws", handlers.WebSocketHandler) // Uses query param token
+	// Realtime and sync
+	apiV1.GET("/updates/ws", handlers.V1UpdatesWebSocket)
+	apiV1.GET("/updates", handlers.V1GetUpdates)
+	apiV1.GET("/sync", handlers.V1Sync)
 
-	// Bot API
-	protected.POST("/bots/create", handlers.CreateBot)
+	// Account
+	apiV1.GET("/account/me", handlers.V1GetAccountMe)
+	apiV1.POST("/account/profile", handlers.UpdateProfile)
+	apiV1.POST("/account/avatar", handlers.UploadAvatar)
+	apiV1.GET("/account/sessions", handlers.V1GetSessions)
+	apiV1.DELETE("/account/sessions/:id", handlers.V1DeleteSession)
 
-	// Media API
-	protected.POST("/media/upload", handlers.UploadMedia)
-	protected.GET("/media/check", handlers.CheckS3Handler)
+	// Discovery / users / contacts
+	apiV1.GET("/users/search", handlers.V1SearchUsers)
+	apiV1.GET("/users/:id", handlers.GetUserProfile)
+	apiV1.GET("/contacts", handlers.V1GetContacts)
+	apiV1.POST("/contacts", handlers.V1AddContact)
+	apiV1.DELETE("/contacts/:id", handlers.V1DeleteContact)
 
-	// Stories API
-	protected.POST("/stories", handlers.CreateStory)
-	protected.GET("/stories", handlers.GetStories)
+	// Stories
+	apiV1.GET("/stories", handlers.V1GetStories)
+	apiV1.POST("/stories", handlers.V1CreateStory)
 
-	// User API
-	protected.GET("/users/search", handlers.SearchUsers)
-	// Contacts API
-	protected.GET("/contacts", handlers.GetContacts)
-	protected.POST("/contacts", handlers.AddContact)
-	protected.DELETE("/contacts/:id", handlers.DeleteContact)
-	protected.GET("/users/:id", handlers.GetUserProfile)
-	protected.GET("/me", handlers.GetMyProfile)
-	protected.POST("/me/profile", handlers.UpdateProfile)
-	protected.POST("/me/avatar", handlers.UploadAvatar)
+	// Media / notifications / bots
+	apiV1.POST("/media/upload", handlers.V1UploadMedia)
+	apiV1.GET("/media/check", handlers.V1CheckS3Handler)
+	apiV1.POST("/fcm/register", handlers.RegisterFCMToken)
+	apiV1.POST("/fcm/unregister", handlers.UnregisterFCMToken)
+	apiV1.POST("/bots/create", handlers.CreateBot)
 
-	// FCM API
-	protected.POST("/fcm/register", handlers.RegisterFCMToken)
-	protected.POST("/fcm/unregister", handlers.UnregisterFCMToken)
+	// Dialogs
+	apiV1.POST("/dialogs", handlers.CreateChat)
+	apiV1.GET("/dialogs", handlers.V1ListDialogs)
+	apiV1.GET("/dialogs/:id", handlers.V1GetDialog)
+	apiV1.PUT("/dialogs/:id", handlers.UpdateChat)
+	apiV1.DELETE("/dialogs/:id", handlers.DeleteChat)
+	apiV1.POST("/dialogs/:id/read", handlers.MarkChatRead)
+	apiV1.POST("/dialogs/:id/archive", handlers.ArchiveChat)
+	apiV1.POST("/dialogs/:id/mute", handlers.MuteChat)
+	apiV1.POST("/dialogs/:id/pin", handlers.PinChat)
+	apiV1.GET("/dialogs/:id/messages", handlers.V1ListDialogMessages)
+	apiV1.POST("/dialogs/:id/messages", handlers.V1SendMessage)
+	apiV1.GET("/dialogs/:id/members", handlers.GetChatMembers)
+	apiV1.POST("/dialogs/:id/members", handlers.AddChatMember)
+	apiV1.DELETE("/dialogs/:id/members/:userId", handlers.RemoveChatMember)
+	apiV1.POST("/dialogs/:id/members/:userId/promote", handlers.PromoteChatMember)
+	apiV1.POST("/dialogs/:id/members/:userId/demote", handlers.DemoteChatMember)
+	apiV1.POST("/dialogs/:id/leave", handlers.LeaveChat)
+	apiV1.POST("/dialogs/:id/messages/pin", handlers.PinMessage)
+	apiV1.DELETE("/dialogs/:id/messages/pin", handlers.UnpinMessage)
+	apiV1.GET("/dialogs/:id/messages/pinned", handlers.GetPinnedMessage)
+	apiV1.POST("/dialogs/:id/invite", handlers.V1GenerateInviteLink)
+	apiV1.DELETE("/dialogs/:id/invite", handlers.V1RevokeInviteLink)
 
-	// Chat API (Groups/Channels)
-	protected.POST("/chats", handlers.CreateChat)
-	protected.GET("/chats", handlers.GetChats)
-	protected.GET("/chats/:id", handlers.GetChat)
-	protected.POST("/chats/:id/members", handlers.AddChatMember)
-	protected.GET("/chats/:id/members", handlers.GetChatMembers)
-	protected.DELETE("/chats/:id/members/:userId", handlers.RemoveChatMember)
-	protected.POST("/chats/:id/members/:userId/promote", handlers.PromoteChatMember)
-	protected.POST("/chats/:id/members/:userId/demote", handlers.DemoteChatMember)
-	protected.POST("/chats/:id/leave", handlers.LeaveChat)
-	protected.PUT("/chats/:id", handlers.UpdateChat)
-	protected.DELETE("/chats/:id", handlers.DeleteChat)
-	protected.POST("/chats/:id/read", handlers.MarkChatRead)
-	protected.POST("/chats/:id/pin", handlers.PinMessage)
-	protected.DELETE("/chats/:id/pin", handlers.UnpinMessage)
-	protected.GET("/chats/:id/pinned", handlers.GetPinnedMessage)
-	protected.POST("/chats/:id/invite", handlers.GenerateInviteLink)
-	protected.DELETE("/chats/:id/invite", handlers.RevokeInviteLink)
+	// Invites
+	publicV1.GET("/invites/:token", handlers.V1GetChatByInvite)
+	apiV1.POST("/invites/:token/join", handlers.V1JoinByInvite)
 
-	// Invite join (public)
-	e.GET("/invite/:token", handlers.GetChatByInvite)
-	protected.POST("/invite/:token/join", handlers.JoinByInvite)
+	// Messages
+	apiV1.PUT("/messages/:id", handlers.EditMessage)
+	apiV1.DELETE("/messages/:id", handlers.DeleteMessage)
+	apiV1.POST("/messages/:id/forward", handlers.ForwardMessage)
+	apiV1.POST("/messages/:id/reactions", handlers.V1AddReaction)
+	apiV1.DELETE("/messages/:id/reactions/:emoji", handlers.V1RemoveReaction)
+	apiV1.GET("/messages/:id/reactions", handlers.V1GetReactions)
 
-	// Reactions
-	protected.POST("/messages/:id/reactions", handlers.AddReaction)
-	protected.DELETE("/messages/:id/reactions/:emoji", handlers.RemoveReaction)
-	protected.GET("/messages/:id/reactions", handlers.GetReactions)
-	protected.POST("/chats/:id/messages", handlers.SendMessage)
-	protected.GET("/chats/:id/messages", handlers.GetChatMessages)
-
-	// TURN credentials for WebRTC
-	protected.GET("/turn-credentials", handlers.GetTurnCredentials)
-
-	// Call API (Voice/Video Calls)
-	protected.POST("/calls", handlers.InitiateCall)
-	protected.GET("/calls/history", handlers.GetCallHistory)
-	protected.POST("/calls/:id/accept", handlers.AcceptCall)
-	protected.POST("/calls/:id/reject", handlers.RejectCall)
-	protected.POST("/calls/:id/end", handlers.EndCall)
-
-	// Message Actions (Edit/Delete/Forward)
-	protected.PUT("/messages/:id", handlers.EditMessage)
-	protected.DELETE("/messages/:id", handlers.DeleteMessage)
-	protected.POST("/messages/:id/forward", handlers.ForwardMessage)
+	// Calls / rtc
+	apiV1.GET("/calls/turn-credentials", handlers.V1GetTurnCredentials)
+	apiV1.POST("/calls", handlers.V1InitiateCall)
+	apiV1.GET("/calls/history", handlers.V1GetCallHistory)
+	apiV1.POST("/calls/:id/accept", handlers.V1AcceptCall)
+	apiV1.POST("/calls/:id/reject", handlers.V1RejectCall)
+	apiV1.POST("/calls/:id/end", handlers.V1EndCall)
 
 	// Passwordless auth (protected)
-	protected.POST("/auth/qr/confirm", handlers.ConfirmQRSession)
-	protected.POST("/auth/backup", handlers.SaveKeyBackup)
+	apiV1.POST("/auth/qr/confirm", handlers.V1ConfirmQRSession)
+	apiV1.POST("/auth/backup", handlers.V1SaveKeyBackup)
 
-	// Sessions
-	protected.GET("/sessions", handlers.GetSessions)
-	protected.DELETE("/sessions/:id", handlers.DeleteSession)
+	// Polls / stickers
+	apiV1.GET("/polls/:id", handlers.V1GetPoll)
+	apiV1.POST("/polls/:id/vote", handlers.V1VotePoll)
+	apiV1.GET("/stickers/packs", handlers.GetStickerPacks)
+	apiV1.POST("/stickers/packs", handlers.CreateStickerPack)
+	apiV1.POST("/stickers", handlers.AddSticker)
 
-	// Polls
-	protected.GET("/polls/:id", handlers.GetPoll)
-	protected.POST("/polls/:id/vote", handlers.VotePoll)
-
-	// Chat preferences
-	protected.POST("/chats/:id/mute", handlers.MuteChat)
-	protected.POST("/chats/:id/archive", handlers.ArchiveChat)
-	protected.POST("/chats/:id/pin_chat", handlers.PinChat)
-
-	// Stickers API
-	protected.GET("/stickers/packs", handlers.GetStickerPacks)
-	protected.POST("/stickers/packs", handlers.CreateStickerPack)
-	protected.POST("/stickers", handlers.AddSticker)
-	
 	// User Media Uploads (Stickers & GIFs)
-	protected.POST("/user/stickers/pack", handlers.CreateStickerPackByUser)
-	protected.POST("/user/stickers/upload", handlers.UploadSticker)
-	protected.POST("/user/gifs/upload", handlers.UploadGif)
-	protected.POST("/user/voice/upload", handlers.UploadVoiceMessage)
-	protected.POST("/user/video_circle/upload", handlers.UploadVideoCircle)
+	apiV1.POST("/user/stickers/pack", handlers.CreateStickerPackByUser)
+	apiV1.POST("/user/stickers/upload", handlers.UploadSticker)
+	apiV1.POST("/user/gifs/upload", handlers.UploadGif)
+	apiV1.POST("/user/voice/upload", handlers.UploadVoiceMessage)
+	apiV1.POST("/user/video_circle/upload", handlers.UploadVideoCircle)
 
 	// Graceful Shutdown
 	quit := make(chan os.Signal, 1)
@@ -289,7 +303,7 @@ func main() {
 	logger.Log.Info("Starting Paprika Messenger Backend",
 		zap.String("port", port),
 		zap.String("environment", os.Getenv("ENVIRONMENT")))
-	
+
 	if err := e.Start(":" + port); err != nil && err != http.ErrServerClosed {
 		logger.Log.Fatal("Server startup failed", zap.Error(err))
 	}

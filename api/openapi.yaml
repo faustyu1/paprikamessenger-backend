@@ -1,8 +1,8 @@
 openapi: 3.0.0
 info:
   title: Paprika Messenger API
-  description: API for Paprika Messenger (Telegram Clone Prototype)
-  version: 1.0.0
+  description: API for Paprika Messenger
+  version: 1.1.0
 servers:
   - url: http://localhost:8080
     description: Local Development Server
@@ -108,6 +108,30 @@ paths:
       responses:
         '200':
           description: Story created
+
+  /bootstrap:
+    get:
+      summary: Get startup payload for the main chat screen
+      responses:
+        '200':
+          description: Startup payload with profile, chats, and stories
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  me:
+                    $ref: '#/components/schemas/UserPublic'
+                  chats:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Chat'
+                  stories:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Story'
+                  server_time:
+                    type: integer
 
   /chats:
     post:
