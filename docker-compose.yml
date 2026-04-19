@@ -37,7 +37,7 @@ services:
       - "3478:3478/udp"
       - "5349:5349/tcp"
       - "5349:5349/udp"
-      - "49152-49252:49152-49252/udp"
+      - "50000-50100:50000-50100/udp"
     volumes:
       - ./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
     restart: unless-stopped
